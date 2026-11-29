@@ -67,6 +67,16 @@ function Main() {
     if (user?.id) loadPaintings()
   }, [user?.id, loadPaintings])
 
+  // Add the painter to GHL once per device (the server side is safe to repeat)
+  useEffect(() => {
+    if (!session || !user?.email) return
+    const key = `sb_ghl_${user.id}`
+    if (localStorage.getItem(key)) return
+    fetch('/api/opt-in', { method: 'POST', headers: { authorization: `Bearer ${session.access_token}` } })
+      .then((r) => r.ok && localStorage.setItem(key, '1'))
+      .catch(() => {})
+  }, [session, user?.id, user?.email])
+
   // ---- signed urls for thumbs + full images
   useEffect(() => {
     const paths = paintings.flatMap((p) => [p.thumb_path, p.path]).filter((p) => !urls[p])
@@ -1008,8 +1018,8 @@ function SignIn() {
         )}
         {err && <p className="err">{err}</p>}
         <p className="fine">
-          You’ll also get emails from Chelsea Lang about painting. Unsubscribe any time. Images you add are private to
-          you unless you share them, and are for your own reference.
+          By signing in, you join Chelsea Lang’s email list for painting lessons and news. Unsubscribe any time. Images
+          you add are private to you unless you share them, and are for your own reference.
         </p>
       </div>
     </div>
