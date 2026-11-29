@@ -1206,9 +1206,9 @@ function SignIn() {
         {stage === 'email' ? (
           <>
             <div className="tagline">{TAGLINE}</div>
-            <h1>Find your brushprint</h1>
+            <h1>Find your BrushPrint</h1>
             <p className="intro">
-              Your brushprint is the look that makes your work recognizable from across the room, before anyone reads
+              Your BrushPrint is the look that makes your work recognizable from across the room, before anyone reads
               the signature. Gather the art you love, then curate it down to the style you’re aiming for.
             </p>
             <p>

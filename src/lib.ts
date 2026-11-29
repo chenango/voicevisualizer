@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 
-export const APP_NAME = 'Brushprint™'
+export const APP_NAME = 'BrushPrint™'
 export const TAGLINE = 'See your artistic voice'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string
