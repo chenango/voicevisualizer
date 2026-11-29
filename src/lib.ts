@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 
-export const APP_NAME = 'Style Board' // placeholder until the name is chosen
+export const APP_NAME = 'Voice Visualizer'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string
