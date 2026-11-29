@@ -250,3 +250,6 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .review-head p { margin: 0; color: var(--muted); flex: 1; }
 .board-select { display: inline-flex; gap: .6rem; align-items: center; font-weight: 500; margin-bottom: 1rem; }
 .board-select select { padding: .5rem .8rem; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; font: inherit; }
+.step-tab.locked-tab { opacity: .5; }
+.step-tab.locked-tab:hover { opacity: .8; }
+.step-tab .lock { color: var(--muted); margin-left: -.1rem; }

@@ -12,15 +12,17 @@ const STEPS = [
   { key: 'taste', label: 'Taste Inspiration', mentee: false },
   { key: 'cut', label: 'Style Inspiration', mentee: false },
   { key: 'arrange', label: 'Arrange', mentee: false },
-  { key: 'portfolio', label: 'Your Work', mentee: false },
-  { key: 'compare', label: 'Style Analysis', mentee: false },
+  { key: 'portfolio', label: 'Your Work', mentee: true },
   { key: 'gap', label: 'Gap Map', mentee: true },
   { key: 'reference', label: 'Reference Test', mentee: true },
   { key: 'projects', label: 'Project Boards', mentee: true },
 ] as const
-const FREE_COUNT = STEPS.filter((s) => !s.mentee).length
 
 const LOCKED_COPY: Record<string, { title: string; what: string }> = {
+  portfolio: {
+    title: 'Your Work',
+    what: 'Add your own paintings so you can put them beside your Style Inspiration and see exactly where your work and your goal differ.',
+  },
   gap: {
     title: 'Gap Map',
     what: 'Map the key differences between the work you’re aiming for and the work you’re making now, one side of the triangle at a time: Signature Style, Confident Technique and Magnetic Compositions.',
@@ -223,19 +225,21 @@ function Main() {
       <header className="top">
         <div className="brand">{APP_NAME}</div>
         <nav className="steps">
-          {STEPS.filter((s) => !s.mentee).map((s, i) => (
-            <button key={s.key} className={`step-tab ${s.key === step ? 'on' : ''}`} onClick={() => goTo(s.key)}>
-              <span className="num">{i + 1}</span>
-              <span className="lbl">{s.label}</span>
-            </button>
-          ))}
-          <span className="nav-divider">Mentee tools</span>
-          {STEPS.filter((s) => s.mentee).map((s) => (
-            <button key={s.key} className={`step-tab mentee ${s.key === step ? 'on' : ''}`} onClick={() => goTo(s.key)}>
-              {!isMentee && <LockIcon />}
-              <span className="lbl">{s.label}</span>
-            </button>
-          ))}
+          {STEPS.map((s, i) => {
+            const locked = s.mentee && !isMentee
+            return (
+              <button
+                key={s.key}
+                className={`step-tab ${s.key === step ? 'on' : ''} ${locked ? 'locked-tab' : ''}`}
+                onClick={() => goTo(s.key)}
+                title={locked ? 'Mentee tool' : undefined}
+              >
+                <span className="num">{i + 1}</span>
+                <span className="lbl">{s.label}</span>
+                {locked && <LockIcon />}
+              </button>
+            )
+          })}
         </nav>
         <div className="top-actions">
           <button className="btn ghost sm" onClick={() => setShareOpen(true)}>
@@ -248,9 +252,7 @@ function Main() {
       <main className="content">
         {loaded && (isMentee || !STEPS[stepIdx]?.mentee) && (
           <div className="eyebrow">
-            {STEPS[stepIdx]?.mentee
-              ? `Mentee tool · ${STEPS[stepIdx]?.label}`
-              : `Step ${stepIdx + 1} of ${FREE_COUNT} · ${STEPS[stepIdx]?.label}`}
+            Step {stepIdx + 1} of {STEPS.length} · {STEPS[stepIdx]?.label}
           </div>
         )}
         {!loaded ? (
@@ -298,8 +300,6 @@ function Main() {
           <CutStep taste={taste} urls={urls} update={updatePainting} goTaste={() => setStep('taste')} />
         ) : step === 'arrange' ? (
           <ArrangeStep style={style} urls={urls} update={updatePainting} onOpen={setOpen} goCut={() => setStep('cut')} />
-        ) : step === 'compare' ? (
-          <CompareStep portfolio={portfolio} style={style} urls={urls} onOpen={setOpen} />
         ) : step === 'gap' ? (
           <GapMapStep portfolio={portfolio} style={style} urls={urls} userId={user!.id} onOpen={setOpen} />
         ) : step === 'projects' ? (
@@ -823,49 +823,8 @@ function ArrangeStep({
 }
 
 // ======================================================================
-// Step 5: compare
+// Board pair (Gap Map)
 // ======================================================================
-
-function CompareStep({
-  portfolio,
-  style,
-  urls,
-  onOpen,
-}: {
-  portfolio: Painting[]
-  style: Painting[]
-  urls: Record<string, string>
-  onOpen: (p: Painting) => void
-}) {
-  return (
-    <section>
-      <h1>Put your work beside your Style Inspiration</h1>
-      <p className="intro">
-        Look at the two boards as a whole, the way a juror or gallery would see a body of work. Where do the groups
-        differ? Start with the groups at the top of your Style Inspiration.
-      </p>
-      {!portfolio.length || !style.length ? (
-        <p className="empty">
-          {!style.length ? 'Curate your Style Inspiration first. ' : ''}
-          {!portfolio.length ? 'Add your own paintings in Your Work. ' : ''}
-          Then come back here.
-        </p>
-      ) : (
-        <BoardPair portfolio={portfolio} style={style} urls={urls} onOpen={onOpen} />
-      )}
-      <div className="look-for">
-        <h2>What to look for</h2>
-        <ul>
-          <li>Squint at both boards. Which one has bigger, simpler shapes?</li>
-          <li>Compare the darkest darks and the lightest lights.</li>
-          <li>Look at the color as a whole. Warmer, cooler, brighter or more muted?</li>
-          <li>Zoom in on the edges and brushwork. Where is each board loose, and where is it tight?</li>
-        </ul>
-        <p>Bootcamp mentees write down what they see in the Gap Map, the next tool.</p>
-      </div>
-    </section>
-  )
-}
 
 function BoardPair({
   portfolio,
@@ -923,8 +882,14 @@ function GapMapStep({
         Name the key differences between the work you’re aiming for and the work you’re making now, one side of the
         triangle at a time. Be specific: “my darks are lighter than theirs” helps more than “mine look worse.”
       </p>
-      {portfolio.length > 0 && style.length > 0 && (
+      {portfolio.length > 0 && style.length > 0 ? (
         <BoardPair portfolio={portfolio} style={style} urls={urls} onOpen={onOpen} short />
+      ) : (
+        <p className="notice">
+          {!style.length ? 'Curate your Style Inspiration first. ' : ''}
+          {!portfolio.length ? 'Add your own paintings in Your Work. ' : ''}
+          Then your two boards show up here, side by side.
+        </p>
       )}
       <Notes userId={userId} />
     </section>
@@ -1072,18 +1037,6 @@ function ReferenceStep({
   )
 }
 
-function Triangle() {
-  return (
-    <svg className="triangle" viewBox="0 0 360 250" role="img" aria-label="Signature Style, Confident Technique, Magnetic Compositions">
-      <polygon points="180,28 330,222 30,222" fill="none" stroke="#111" strokeWidth="2" />
-      <text x="180" y="16" textAnchor="middle">Signature Style</text>
-      <text x="30" y="244" textAnchor="start">Confident Technique</text>
-      <text x="330" y="244" textAnchor="end">Magnetic Compositions</text>
-      <text x="180" y="160" textAnchor="middle" className="tri-center">Your gap</text>
-    </svg>
-  )
-}
-
 function Notes({ userId }: { userId: string }) {
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [status, setStatus] = useState('')
@@ -1108,7 +1061,6 @@ function Notes({ userId }: { userId: string }) {
   }
   return (
     <div className="notes">
-      <Triangle />
       {GAP_SIDES.map((side) => (
         <div key={side.side} className="gap-side">
           <h2>{side.side}</h2>
