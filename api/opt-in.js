@@ -35,7 +35,7 @@ export default async function handler(req, res) {
   const up = await fetch(`${GHL}/contacts/upsert`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ locationId: GHL_LOCATION_ID, email: user.email, source: 'Voice Visualizer' }),
+    body: JSON.stringify({ locationId: GHL_LOCATION_ID, email: user.email, source: 'Voice Visualizer™' }),
   })
   const upBody = await up.json().catch(() => ({}))
   const contactId = upBody?.contact?.id
