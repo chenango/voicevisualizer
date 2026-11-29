@@ -1,0 +1,140 @@
+import { createClient } from '@supabase/supabase-js'
+
+export const APP_NAME = 'Style Board' // placeholder until the name is chosen
+
+const url = import.meta.env.VITE_SUPABASE_URL as string
+const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string
+export const configured = Boolean(url && key)
+export const supabase = createClient(url || 'http://localhost', key || 'missing')
+
+export const BUCKET = 'paintings'
+
+export type Board = 'taste' | 'portfolio'
+export type Painting = {
+  id: string
+  user_id: string
+  board: Board
+  path: string
+  thumb_path: string
+  width: number | null
+  height: number | null
+  source_url: string | null
+  artist: string | null
+  style_status: 'keep' | 'skip' | null
+  style_order: number | null
+  created_at: string
+}
+
+export const CATEGORIES: { key: string; label: string; prompt: string }[] = [
+  { key: 'composition', label: 'Composition', prompt: 'Where do they place the figure, and how much space is around it? How big are the big shapes? Where do yours differ?' },
+  { key: 'light', label: 'Light', prompt: 'Where is the light coming from, how hard or soft is it, and how dark do the shadows go? What light do you paint in now?' },
+  { key: 'color', label: 'Color', prompt: 'Warm or cool? Bright or muted? Where do the strongest colors sit? How does your color compare?' },
+  { key: 'paint', label: 'Paint handling', prompt: 'Look at the edges, the brushstrokes and how thick the paint is. Where is it loose, and where is it tight?' },
+  { key: 'drawing', label: 'Drawing', prompt: 'How exact is the drawing? What do they leave out or simplify? How does that compare to how you draw?' },
+  { key: 'reference', label: 'Reference', prompt: 'What would it take to set up and shoot references like these? The light, the model, the clothes, the setting?' },
+]
+
+// ---------- image processing ----------
+
+async function toBitmap(blob: Blob): Promise<ImageBitmap | HTMLImageElement> {
+  try {
+    return await createImageBitmap(blob, { imageOrientation: 'from-image' } as ImageBitmapOptions)
+  } catch {
+    const img = new Image()
+    img.src = URL.createObjectURL(blob)
+    await img.decode()
+    return img
+  }
+}
+
+function resize(src: ImageBitmap | HTMLImageElement, maxEdge: number, quality: number): Promise<{ blob: Blob; w: number; h: number }> {
+  const sw = src.width
+  const sh = src.height
+  const scale = Math.min(1, maxEdge / Math.max(sw, sh))
+  const w = Math.round(sw * scale)
+  const h = Math.round(sh * scale)
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(src, 0, 0, w, h)
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve({ blob: b, w, h }) : reject(new Error('Could not process image'))), 'image/jpeg', quality),
+  )
+}
+
+export async function addPainting(userId: string, board: Board, file: Blob, sourceUrl?: string | null) {
+  const bmp = await toBitmap(file)
+  const full = await resize(bmp, 1800, 0.86)
+  const thumb = await resize(bmp, 640, 0.8)
+  const id = crypto.randomUUID()
+  const path = `${userId}/${id}.jpg`
+  const thumb_path = `${userId}/${id}_t.jpg`
+  const up1 = await supabase.storage.from(BUCKET).upload(path, full.blob, { contentType: 'image/jpeg' })
+  if (up1.error) throw up1.error
+  const up2 = await supabase.storage.from(BUCKET).upload(thumb_path, thumb.blob, { contentType: 'image/jpeg' })
+  if (up2.error) throw up2.error
+  const { data, error } = await supabase
+    .from('paintings')
+    .insert({ id, user_id: userId, board, path, thumb_path, width: full.w, height: full.h, source_url: sourceUrl || null })
+    .select()
+    .single()
+  if (error) throw error
+  return data as Painting
+}
+
+export async function fetchImageByLink(link: string): Promise<Blob> {
+  const r = await fetch(`/api/fetch-image?url=${encodeURIComponent(link)}`)
+  if (!r.ok) {
+    let msg = 'Couldn’t get that image.'
+    try {
+      msg = (await r.json()).error || msg
+    } catch {}
+    throw new Error(msg)
+  }
+  return r.blob()
+}
+
+export function isInstagram(link: string) {
+  try {
+    return /(^|\.)instagram\.com$/.test(new URL(link).hostname)
+  } catch {
+    return false
+  }
+}
+
+export function looksLikeUrl(s: string) {
+  return /^https?:\/\/\S+$/i.test(s.trim())
+}
+
+export function hostOf(link: string | null) {
+  if (!link) return ''
+  try {
+    return new URL(link).hostname.replace(/^www\./, '')
+  } catch {
+    return link
+  }
+}
+
+// Signed URL cache
+const urlCache = new Map<string, { url: string; exp: number }>()
+export async function signUrls(paths: string[]): Promise<Record<string, string>> {
+  const now = Date.now()
+  const need = paths.filter((p) => !urlCache.has(p) || urlCache.get(p)!.exp < now)
+  if (need.length) {
+    for (let i = 0; i < need.length; i += 100) {
+      const chunk = need.slice(i, i + 100)
+      const { data } = await supabase.storage.from(BUCKET).createSignedUrls(chunk, 60 * 60 * 6)
+      data?.forEach((d) => {
+        if (d.signedUrl && d.path) urlCache.set(d.path, { url: d.signedUrl, exp: now + 1000 * 60 * 60 * 5 })
+      })
+    }
+  }
+  const out: Record<string, string> = {}
+  paths.forEach((p) => {
+    const c = urlCache.get(p)
+    if (c) out[p] = c.url
+  })
+  return out
+}

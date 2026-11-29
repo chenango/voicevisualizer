@@ -1,0 +1,1246 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import {
+  APP_NAME, CATEGORIES, configured, supabase, signUrls, addPainting, fetchImageByLink,
+  isInstagram, looksLikeUrl, hostOf, BUCKET, type Board, type Painting,
+} from './lib'
+import { ArrangeGrid } from './Arrange'
+
+const STEPS = [
+  { key: 'taste', label: 'Taste' },
+  { key: 'portfolio', label: 'Your work' },
+  { key: 'cut', label: 'Style cut' },
+  { key: 'arrange', label: 'Arrange' },
+  { key: 'compare', label: 'Compare' },
+] as const
+type StepKey = (typeof STEPS)[number]['key']
+
+const LS = {
+  step: 'sb_step',
+  savedEmail: 'sb_saved_email',
+  claimFrom: 'sb_claim_from',
+}
+
+export default function App() {
+  const shareMatch = location.pathname.match(/^\/s\/([0-9a-f-]{36})\/?$/i)
+  if (!configured) return <div className="center-msg">The app isn’t connected to Supabase yet.</div>
+  if (shareMatch) return <SharedView token={shareMatch[1]} />
+  return <Main />
+}
+
+// ======================================================================
+// Main app
+// ======================================================================
+
+function Main() {
+  const [session, setSession] = useState<Session | null>(null)
+  const [authError, setAuthError] = useState('')
+  const [paintings, setPaintings] = useState<Painting[]>([])
+  const [urls, setUrls] = useState<Record<string, string>>({})
+  const [loaded, setLoaded] = useState(false)
+  const [step, setStep] = useState<StepKey>(() => (localStorage.getItem(LS.step) as StepKey) || 'taste')
+  const [busy, setBusy] = useState<{ done: number; total: number } | null>(null)
+  const [toast, setToast] = useState('')
+  const [open, setOpen] = useState<Painting | null>(null)
+  const [gate, setGate] = useState<null | { reason: 'nudge' | 'required' | 'signin'; then?: StepKey }>(null)
+  const [nudged, setNudged] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
+  const [savedEmail, setSavedEmail] = useState(() => localStorage.getItem(LS.savedEmail) || '')
+
+  const user = session?.user
+  const isGuest = Boolean(user?.is_anonymous) && !savedEmail
+  const email = user?.email || (user as any)?.new_email || savedEmail
+
+  // ---- auth bootstrap
+  useEffect(() => {
+    let cancelled = false
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (cancelled) return
+      if (data.session) setSession(data.session)
+      else {
+        const { data: d, error } = await supabase.auth.signInAnonymously()
+        if (error) setAuthError(error.message)
+        else setSession(d.session)
+      }
+    })
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
+      setSession(s)
+    })
+    return () => {
+      cancelled = true
+      sub.subscription.unsubscribe()
+    }
+  }, [])
+
+  // ---- after signing in to an existing account, bring over guest images
+  useEffect(() => {
+    const from = localStorage.getItem(LS.claimFrom)
+    if (!user || user.is_anonymous || !from || from === user.id) return
+    localStorage.removeItem(LS.claimFrom)
+    supabase.rpc('claim_guest_paintings', { guest_id: from }).then(() => loadPaintings())
+    if (user.email) {
+      localStorage.setItem(LS.savedEmail, user.email)
+      setSavedEmail(user.email)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, user?.is_anonymous])
+
+  useEffect(() => {
+    if (user && !user.is_anonymous && user.email && !savedEmail) {
+      localStorage.setItem(LS.savedEmail, user.email)
+      setSavedEmail(user.email)
+    }
+  }, [user, savedEmail])
+
+  const loadPaintings = useCallback(async () => {
+    const { data, error } = await supabase.from('paintings').select('*').order('created_at')
+    if (error) {
+      setToast('Couldn’t load your boards. Try refreshing.')
+      return
+    }
+    setPaintings(data as Painting[])
+    setLoaded(true)
+  }, [])
+
+  useEffect(() => {
+    if (user?.id) loadPaintings()
+  }, [user?.id, loadPaintings])
+
+  // ---- signed urls for thumbs + full images
+  useEffect(() => {
+    const paths = paintings.flatMap((p) => [p.thumb_path, p.path]).filter((p) => !urls[p])
+    if (!paths.length) return
+    signUrls(paths).then((m) => setUrls((u) => ({ ...u, ...m })))
+  }, [paintings]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    localStorage.setItem(LS.step, step)
+    window.scrollTo({ top: 0 })
+  }, [step])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(''), 4500)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  const taste = useMemo(() => paintings.filter((p) => p.board === 'taste'), [paintings])
+  const portfolio = useMemo(() => paintings.filter((p) => p.board === 'portfolio'), [paintings])
+  const style = useMemo(
+    () => taste.filter((p) => p.style_status === 'keep').sort((a, b) => (a.style_order ?? 0) - (b.style_order ?? 0)),
+    [taste],
+  )
+
+  // Nudge to save after the third taste image
+  useEffect(() => {
+    if (isGuest && !nudged && taste.length >= 3 && !busy) {
+      setNudged(true)
+      setGate({ reason: 'nudge' })
+    }
+  }, [taste.length, isGuest, nudged, busy])
+
+  // ---- adding images
+  const addFiles = useCallback(
+    async (board: Board, files: Blob[], source?: string | null) => {
+      if (!user) return
+      const imgs = files.filter((f) => !f.type || f.type.startsWith('image/'))
+      if (!imgs.length) {
+        setToast('Those files aren’t images.')
+        return
+      }
+      setBusy({ done: 0, total: imgs.length })
+      let failed = 0
+      for (let i = 0; i < imgs.length; i++) {
+        try {
+          const p = await addPainting(user.id, board, imgs[i], source)
+          setPaintings((ps) => [...ps, p])
+        } catch (e) {
+          console.error(e)
+          failed++
+        }
+        setBusy({ done: i + 1, total: imgs.length })
+      }
+      setBusy(null)
+      if (failed) setToast(`${failed} image${failed > 1 ? 's' : ''} didn’t upload. Try again.`)
+    },
+    [user],
+  )
+
+  const addLink = useCallback(
+    async (board: Board, link: string) => {
+      setBusy({ done: 0, total: 1 })
+      try {
+        const blob = await fetchImageByLink(link)
+        setBusy(null)
+        await addFiles(board, [blob], link)
+        return true
+      } catch (e: any) {
+        setBusy(null)
+        return e?.message || 'Couldn’t get that image.'
+      }
+    },
+    [addFiles],
+  )
+
+  // ---- updating
+  const updatePainting = useCallback(async (id: string, patch: Partial<Painting>) => {
+    setPaintings((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)))
+    const { error } = await supabase.from('paintings').update(patch).eq('id', id)
+    if (error) setToast('That change didn’t save. Check your connection.')
+  }, [])
+
+  const deletePainting = useCallback(async (p: Painting) => {
+    setPaintings((ps) => ps.filter((x) => x.id !== p.id))
+    await supabase.storage.from(BUCKET).remove([p.path, p.thumb_path])
+    await supabase.from('paintings').delete().eq('id', p.id)
+  }, [])
+
+  const goTo = (s: StepKey) => {
+    const idx = STEPS.findIndex((x) => x.key === s)
+    if (idx > 0 && isGuest) {
+      setGate({ reason: 'required', then: s })
+      return
+    }
+    setStep(s)
+  }
+
+  const stepIdx = STEPS.findIndex((s) => s.key === step)
+  const next = STEPS[stepIdx + 1]
+
+  if (authError)
+    return <div className="center-msg">Something went wrong starting up: {authError}. Try refreshing the page.</div>
+
+  return (
+    <div className="app">
+      <header className="top">
+        <div className="brand">{APP_NAME}</div>
+        <nav className="steps">
+          {STEPS.map((s, i) => (
+            <button key={s.key} className={`step-tab ${s.key === step ? 'on' : ''}`} onClick={() => goTo(s.key)}>
+              <span className="num">{i + 1}</span>
+              <span className="lbl">{s.label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="top-actions">
+          <button className="btn ghost sm" onClick={() => (isGuest ? setGate({ reason: 'required' }) : setShareOpen(true))}>
+            Share
+          </button>
+          {isGuest ? (
+            <button className="btn ghost sm" onClick={() => setGate({ reason: 'signin' })}>
+              Sign in
+            </button>
+          ) : (
+            <AccountMenu email={email} />
+          )}
+        </div>
+      </header>
+
+      <main className="content">
+        {!loaded ? (
+          <div className="center-msg">Loading your boards…</div>
+        ) : step === 'taste' ? (
+          <BoardStep
+            title="Gather paintings you wish you’d made"
+            intro="Add every painting that pulls at you: your favorite painters, new finds, anything that captures what you’re going for. Don’t edit yet. You’ll narrow it down later."
+            board="taste"
+            items={taste}
+            urls={urls}
+            onFiles={addFiles}
+            onLink={addLink}
+            onOpen={setOpen}
+            busy={busy}
+            emptyHint="Your taste board is empty. Add your first painting above."
+          />
+        ) : step === 'portfolio' ? (
+          <BoardStep
+            title="Add your own paintings"
+            intro="Add the paintings you’ve made that best show where you are now. Pick the ones you’d hang in a show, plus a few recent ones."
+            board="portfolio"
+            items={portfolio}
+            urls={urls}
+            onFiles={addFiles}
+            onLink={addLink}
+            onOpen={setOpen}
+            busy={busy}
+            emptyHint="No paintings yet. Add a few of yours above."
+          />
+        ) : step === 'cut' ? (
+          <CutStep taste={taste} urls={urls} update={updatePainting} goTaste={() => setStep('taste')} />
+        ) : step === 'arrange' ? (
+          <ArrangeStep style={style} urls={urls} update={updatePainting} onOpen={setOpen} goCut={() => setStep('cut')} />
+        ) : (
+          <CompareStep portfolio={portfolio} style={style} urls={urls} userId={user!.id} />
+        )}
+
+        {next && loaded && (
+          <div className="next-row">
+            <button className="btn primary" onClick={() => goTo(next.key)}>
+              Next: {next.label} →
+            </button>
+          </div>
+        )}
+      </main>
+
+      {busy && (
+        <div className="progress">
+          Adding {Math.min(busy.done + 1, busy.total)} of {busy.total}…
+        </div>
+      )}
+      {toast && <div className="toast">{toast}</div>}
+
+      {open && (
+        <DetailModal
+          p={open}
+          url={urls[open.path] || urls[open.thumb_path]}
+          onClose={() => setOpen(null)}
+          onSave={(patch) => {
+            updatePainting(open.id, patch)
+            setOpen({ ...open, ...patch })
+          }}
+          onDelete={() => {
+            deletePainting(open)
+            setOpen(null)
+          }}
+        />
+      )}
+
+      {gate && (
+        <EmailGate
+          reason={gate.reason}
+          userId={user?.id}
+          onClose={() => setGate(null)}
+          onSaved={(e) => {
+            localStorage.setItem(LS.savedEmail, e)
+            setSavedEmail(e)
+            const then = gate.then
+            setGate(null)
+            if (then) setStep(then)
+          }}
+        />
+      )}
+
+      {shareOpen && user && <ShareModal userId={user.id} onClose={() => setShareOpen(false)} />}
+    </div>
+  )
+}
+
+function AccountMenu({ email }: { email: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="acct">
+      <button className="btn ghost sm" onClick={() => setOpen(!open)} title={email}>
+        {email ? email.split('@')[0] : 'Account'} ▾
+      </button>
+      {open && (
+        <div className="acct-menu">
+          <div className="acct-email">{email}</div>
+          <button
+            className="btn ghost sm"
+            onClick={async () => {
+              await supabase.auth.signOut()
+              localStorage.removeItem(LS.savedEmail)
+              location.reload()
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ======================================================================
+// Steps 1 & 2: boards with adding
+// ======================================================================
+
+function BoardStep(props: {
+  title: string
+  intro: string
+  board: Board
+  items: Painting[]
+  urls: Record<string, string>
+  onFiles: (b: Board, f: Blob[], src?: string | null) => Promise<void>
+  onLink: (b: Board, link: string) => Promise<true | string>
+  onOpen: (p: Painting) => void
+  busy: unknown
+  emptyHint: string
+}) {
+  const { board, items, urls, onFiles, onLink, onOpen } = props
+  return (
+    <section>
+      <h1>{props.title}</h1>
+      <p className="intro">{props.intro}</p>
+      <AddPanel board={board} onFiles={onFiles} onLink={onLink} />
+      <div className="count">
+        {items.length} painting{items.length === 1 ? '' : 's'}
+      </div>
+      {items.length === 0 ? (
+        <p className="empty">{props.emptyHint}</p>
+      ) : (
+        <Masonry items={items} urls={urls} onOpen={onOpen} />
+      )}
+    </section>
+  )
+}
+
+function Masonry({ items, urls, onOpen }: { items: Painting[]; urls: Record<string, string>; onOpen?: (p: Painting) => void }) {
+  return (
+    <div className="masonry">
+      {items.map((p) => (
+        <button key={p.id} className="tile" onClick={() => onOpen?.(p)} disabled={!onOpen}>
+          <Thumb p={p} urls={urls} />
+          {(p.artist || p.source_url) && <span className="tile-cap">{p.artist || hostOf(p.source_url)}</span>}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function Thumb({ p, urls, full }: { p: Painting; urls: Record<string, string>; full?: boolean }) {
+  const src = full ? urls[p.path] || urls[p.thumb_path] : urls[p.thumb_path]
+  const ratio = p.width && p.height ? `${p.width} / ${p.height}` : '4 / 5'
+  return src ? (
+    <img src={src} alt={p.artist || 'Painting'} style={{ aspectRatio: ratio }} draggable={false} />
+  ) : (
+    <div className="ph" style={{ aspectRatio: ratio }} />
+  )
+}
+
+function AddPanel({
+  board,
+  onFiles,
+  onLink,
+}: {
+  board: Board
+  onFiles: (b: Board, f: Blob[], src?: string | null) => Promise<void>
+  onLink: (b: Board, link: string) => Promise<true | string>
+}) {
+  const fileRef = useRef<HTMLInputElement>(null)
+  const shotRef = useRef<HTMLInputElement>(null)
+  const [drag, setDrag] = useState(false)
+  const [link, setLink] = useState('')
+  const [linkErr, setLinkErr] = useState('')
+  const [pendingSource, setPendingSource] = useState<string | null>(null)
+  const [working, setWorking] = useState(false)
+
+  const tryLink = async (l: string) => {
+    l = l.trim()
+    if (!looksLikeUrl(l)) {
+      setLinkErr('Paste a full link, starting with https://')
+      return
+    }
+    setWorking(true)
+    setLinkErr('')
+    const r = await onLink(board, l)
+    setWorking(false)
+    if (r === true) {
+      setLink('')
+      setPendingSource(null)
+    } else {
+      setPendingSource(l)
+      setLinkErr(
+        isInstagram(l)
+          ? 'Instagram didn’t share that image with us. Take a screenshot of the post and add it below. We’ll keep the link with it.'
+          : `${r} You can save or screenshot the image and add it below. We’ll keep the link with it.`,
+      )
+    }
+  }
+
+  // Paste anywhere on the page
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return
+      const files = Array.from(e.clipboardData?.files || [])
+      if (files.length) {
+        e.preventDefault()
+        onFiles(board, files, pendingSource)
+        setPendingSource(null)
+        setLinkErr('')
+        return
+      }
+      const text = e.clipboardData?.getData('text') || ''
+      if (looksLikeUrl(text)) {
+        e.preventDefault()
+        setLink(text)
+        tryLink(text)
+      }
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  })
+
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault()
+    setDrag(false)
+    const files = Array.from(e.dataTransfer.files)
+    if (files.length) {
+      onFiles(board, files, pendingSource)
+      setPendingSource(null)
+      setLinkErr('')
+      return
+    }
+    // Dragged from another browser tab: look for the image address
+    const html = e.dataTransfer.getData('text/html')
+    const imgSrc = html.match(/<img[^>]+src=["']([^"']+)["']/i)?.[1]
+    const uri = e.dataTransfer.getData('text/uri-list').split('\n').find((x) => x && !x.startsWith('#'))
+    const target = imgSrc && looksLikeUrl(imgSrc) ? imgSrc : uri
+    if (target) tryLink(target)
+  }
+
+  return (
+    <div
+      className={`addpanel ${drag ? 'drag' : ''}`}
+      onDragOver={(e) => {
+        e.preventDefault()
+        setDrag(true)
+      }}
+      onDragLeave={() => setDrag(false)}
+      onDrop={onDrop}
+    >
+      <div className="add-main">
+        <button className="btn primary" onClick={() => fileRef.current?.click()}>
+          Upload images
+        </button>
+        <span className="or">or drag images here from your computer or another browser tab, or paste a copied image</span>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            onFiles(board, Array.from(e.target.files || []))
+            e.target.value = ''
+          }}
+        />
+      </div>
+      <form
+        className="add-link"
+        onSubmit={(e) => {
+          e.preventDefault()
+          tryLink(link)
+        }}
+      >
+        <input
+          type="url"
+          inputMode="url"
+          placeholder="Or paste a link: Instagram post, artist website, image address"
+          value={link}
+          onChange={(e) => setLink(e.target.value)}
+        />
+        <button className="btn" disabled={working || !link}>
+          {working ? 'Getting…' : 'Add'}
+        </button>
+      </form>
+      {linkErr && (
+        <div className="link-err">
+          <p>{linkErr}</p>
+          {pendingSource && (
+            <>
+              <button className="btn sm" onClick={() => shotRef.current?.click()}>
+                Add screenshot for this link
+              </button>
+              <input
+                ref={shotRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => {
+                  onFiles(board, Array.from(e.target.files || []), pendingSource)
+                  e.target.value = ''
+                  setPendingSource(null)
+                  setLinkErr('')
+                  setLink('')
+                }}
+              />
+              <button
+                className="btn ghost sm"
+                onClick={() => {
+                  setPendingSource(null)
+                  setLinkErr('')
+                }}
+              >
+                Cancel
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ======================================================================
+// Step 3: the 10/10 cut
+// ======================================================================
+
+function CutStep({
+  taste,
+  urls,
+  update,
+  goTaste,
+}: {
+  taste: Painting[]
+  urls: Record<string, string>
+  update: (id: string, patch: Partial<Painting>) => void
+  goTaste: () => void
+}) {
+  const pending = taste.filter((p) => !p.style_status)
+  const [history, setHistory] = useState<string[]>([])
+  const [reviewing, setReviewing] = useState(false)
+  const current = pending[0]
+  const maxOrder = Math.max(0, ...taste.map((p) => p.style_order ?? 0))
+
+  const decide = useCallback(
+    (keep: boolean) => {
+      if (!current) return
+      update(current.id, keep ? { style_status: 'keep', style_order: maxOrder + 1 } : { style_status: 'skip' })
+      setHistory((h) => [...h, current.id])
+    },
+    [current, maxOrder, update],
+  )
+
+  const undo = () => {
+    const last = history[history.length - 1]
+    if (!last) return
+    update(last, { style_status: null, style_order: null })
+    setHistory((h) => h.slice(0, -1))
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (reviewing) return
+      if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'k') decide(true)
+      if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 's') decide(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [decide, reviewing])
+
+  if (!taste.length)
+    return (
+      <section>
+        <h1>The style cut</h1>
+        <p className="intro">Add paintings to your taste board first. Then come back to narrow them down.</p>
+        <button className="btn" onClick={goTaste}>
+          Go to Taste
+        </button>
+      </section>
+    )
+
+  const kept = taste.filter((p) => p.style_status === 'keep').length
+  const decided = taste.length - pending.length
+
+  if (!current || reviewing)
+    return (
+      <section>
+        <h1>The style cut</h1>
+        <p className="intro">
+          {kept} of {taste.length} paintings made your style board. Tap any painting to switch it between kept and
+          skipped.
+        </p>
+        <div className="masonry">
+          {taste.map((p) => (
+            <button
+              key={p.id}
+              className={`tile pick ${p.style_status === 'keep' ? 'kept' : 'skipped'}`}
+              onClick={() =>
+                update(
+                  p.id,
+                  p.style_status === 'keep'
+                    ? { style_status: 'skip' }
+                    : { style_status: 'keep', style_order: maxOrder + 1 },
+                )
+              }
+            >
+              <Thumb p={p} urls={urls} />
+              <span className="badge">{p.style_status === 'keep' ? 'Kept' : 'Skipped'}</span>
+            </button>
+          ))}
+        </div>
+        {reviewing && pending.length > 0 && (
+          <button className="btn" onClick={() => setReviewing(false)}>
+            Back to sorting
+          </button>
+        )}
+      </section>
+    )
+
+  return (
+    <section className="cut">
+      <h1>The style cut</h1>
+      <p className="intro">
+        Go through your taste board one painting at a time. Keep only the 10 out of 10s: the paintings with just
+        about everything you want in your own work.
+      </p>
+      <div className="cut-card">
+        <div className="cut-img">
+          <Thumb p={current} urls={urls} full />
+        </div>
+        <div className="cut-side">
+          <div className="cut-progress">
+            {decided + 1} of {taste.length}
+          </div>
+          <h2>Is this a 10 out of 10?</h2>
+          <p>Is this a painting you couldn’t live without making?</p>
+          <div className="medium-check">
+            <strong>Check the medium.</strong> If you paint in oil, skip watercolors, pastels, drawings, digital work
+            and photographs, even ones you love. They can stay on your taste board.
+          </div>
+          {current.source_url && (
+            <a className="src" href={current.source_url} target="_blank" rel="noreferrer">
+              View original on {hostOf(current.source_url)} ↗
+            </a>
+          )}
+          <div className="cut-btns">
+            <button className="btn big" onClick={() => decide(false)}>
+              Skip
+            </button>
+            <button className="btn primary big" onClick={() => decide(true)}>
+              Keep
+            </button>
+          </div>
+          <div className="cut-minor">
+            <button className="link" onClick={undo} disabled={!history.length}>
+              Undo
+            </button>
+            <button className="link" onClick={() => setReviewing(true)}>
+              See all
+            </button>
+          </div>
+          <p className="kbd-hint">Keys: ← skip, → keep</p>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+// ======================================================================
+// Step 4: arrange
+// ======================================================================
+
+function ArrangeStep({
+  style,
+  urls,
+  update,
+  onOpen,
+  goCut,
+}: {
+  style: Painting[]
+  urls: Record<string, string>
+  update: (id: string, patch: Partial<Painting>) => void
+  onOpen: (p: Painting) => void
+  goCut: () => void
+}) {
+  if (!style.length)
+    return (
+      <section>
+        <h1>Arrange your style board</h1>
+        <p className="intro">Your style board is empty. Make the style cut first.</p>
+        <button className="btn" onClick={goCut}>
+          Go to Style cut
+        </button>
+      </section>
+    )
+  return (
+    <section>
+      <h1>Arrange your style board</h1>
+      <ol className="arrange-steps">
+        <li>Drag similar paintings next to each other, so they form groups.</li>
+        <li>Move the groups you’re most drawn to toward the top.</li>
+        <li>Move the groups you’re least motivated to pursue right now toward the bottom.</li>
+      </ol>
+      <ArrangeGrid
+        items={style}
+        urls={urls}
+        onReorder={(ordered) => {
+          ordered.forEach((p, i) => {
+            if (p.style_order !== i + 1) update(p.id, { style_order: i + 1 })
+          })
+        }}
+        onRemove={(p) => update(p.id, { style_status: 'skip' })}
+        onOpen={onOpen}
+      />
+    </section>
+  )
+}
+
+// ======================================================================
+// Step 5: compare
+// ======================================================================
+
+function CompareStep({
+  portfolio,
+  style,
+  urls,
+  userId,
+}: {
+  portfolio: Painting[]
+  style: Painting[]
+  urls: Record<string, string>
+  userId: string
+}) {
+  const [mine, setMine] = useState<string | null>(portfolio[0]?.id ?? null)
+  const [theirs, setTheirs] = useState<string | null>(style[0]?.id ?? null)
+  const a = portfolio.find((p) => p.id === mine) || portfolio[0]
+  const b = style.find((p) => p.id === theirs) || style[0]
+
+  return (
+    <section>
+      <h1>Put your work beside your style board</h1>
+      <p className="intro">
+        Pick one of your paintings and one from your style board. Look at them side by side and name the
+        differences. Start with the paintings at the top of your style board.
+      </p>
+      {!portfolio.length || !style.length ? (
+        <p className="empty">
+          {!portfolio.length ? 'Add your own paintings in step 2. ' : ''}
+          {!style.length ? 'Make your style cut in step 3. ' : ''}
+          Then come back here.
+        </p>
+      ) : (
+        <>
+          <div className="compare-big">
+            <figure>
+              <figcaption>Yours</figcaption>
+              {a && <Thumb p={a} urls={urls} full />}
+            </figure>
+            <figure>
+              <figcaption>Your style board</figcaption>
+              {b && <Thumb p={b} urls={urls} full />}
+            </figure>
+          </div>
+          <div className="compare-strips">
+            <Strip label="Your paintings" items={portfolio} urls={urls} selected={a?.id} onPick={setMine} />
+            <Strip label="Style board, in your order" items={style} urls={urls} selected={b?.id} onPick={setTheirs} />
+          </div>
+        </>
+      )}
+      <Notes userId={userId} />
+    </section>
+  )
+}
+
+function Strip({
+  label,
+  items,
+  urls,
+  selected,
+  onPick,
+}: {
+  label: string
+  items: Painting[]
+  urls: Record<string, string>
+  selected?: string
+  onPick: (id: string) => void
+}) {
+  return (
+    <div className="strip">
+      <div className="strip-label">{label}</div>
+      <div className="strip-row">
+        {items.map((p) => (
+          <button key={p.id} className={`strip-item ${p.id === selected ? 'on' : ''}`} onClick={() => onPick(p.id)}>
+            <Thumb p={p} urls={urls} />
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function Notes({ userId }: { userId: string }) {
+  const [notes, setNotes] = useState<Record<string, string>>({})
+  const [status, setStatus] = useState('')
+  const timer = useRef<number>()
+  useEffect(() => {
+    supabase
+      .from('profiles')
+      .select('notes')
+      .eq('id', userId)
+      .single()
+      .then(({ data }) => data && setNotes(data.notes || {}))
+  }, [userId])
+  const change = (k: string, v: string) => {
+    const n = { ...notes, [k]: v }
+    setNotes(n)
+    setStatus('Saving…')
+    clearTimeout(timer.current)
+    timer.current = window.setTimeout(async () => {
+      const { error } = await supabase.from('profiles').update({ notes: n }).eq('id', userId)
+      setStatus(error ? 'Didn’t save. Check your connection.' : 'Saved')
+    }, 800)
+  }
+  return (
+    <div className="notes">
+      <h2>Name the differences</h2>
+      <p className="intro">For each one, write what they do that you don’t yet. These notes are optional and save as you type.</p>
+      {CATEGORIES.map((c) => (
+        <label key={c.key} className="note">
+          <span className="note-h">{c.label}</span>
+          <span className="note-p">{c.prompt}</span>
+          <textarea rows={3} value={notes[c.key] || ''} onChange={(e) => change(c.key, e.target.value)} />
+        </label>
+      ))}
+      <div className="save-status">{status}</div>
+    </div>
+  )
+}
+
+// ======================================================================
+// Modals
+// ======================================================================
+
+function Modal({ children, onClose, wide }: { children: React.ReactNode; onClose: () => void; wide?: boolean }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [onClose])
+  return (
+    <div className="modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`modal ${wide ? 'wide' : ''}`}>
+        <button className="modal-x" onClick={onClose} aria-label="Close">
+          ×
+        </button>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function DetailModal({
+  p,
+  url,
+  onClose,
+  onSave,
+  onDelete,
+}: {
+  p: Painting
+  url?: string
+  onClose: () => void
+  onSave: (patch: Partial<Painting>) => void
+  onDelete: () => void
+}) {
+  const [artist, setArtist] = useState(p.artist || '')
+  const [source, setSource] = useState(p.source_url || '')
+  const [confirm, setConfirm] = useState(false)
+  return (
+    <Modal onClose={onClose} wide>
+      <div className="detail">
+        <div className="detail-img">{url && <img src={url} alt="" />}</div>
+        <div className="detail-side">
+          <label>
+            Artist
+            <input
+              value={artist}
+              placeholder="Who painted it?"
+              onChange={(e) => setArtist(e.target.value)}
+              onBlur={() => artist !== (p.artist || '') && onSave({ artist: artist || null })}
+            />
+          </label>
+          <label>
+            Where it’s from
+            <input
+              value={source}
+              placeholder="Link to the post or page"
+              onChange={(e) => setSource(e.target.value)}
+              onBlur={() => source !== (p.source_url || '') && onSave({ source_url: source || null })}
+            />
+          </label>
+          {p.source_url && (
+            <a className="src" href={p.source_url} target="_blank" rel="noreferrer">
+              Open {hostOf(p.source_url)} ↗
+            </a>
+          )}
+          <div className="detail-del">
+            {confirm ? (
+              <>
+                <span>Remove this painting from your boards?</span>
+                <button className="btn danger sm" onClick={onDelete}>
+                  Remove
+                </button>
+                <button className="btn ghost sm" onClick={() => setConfirm(false)}>
+                  Keep it
+                </button>
+              </>
+            ) : (
+              <button className="link danger" onClick={() => setConfirm(true)}>
+                Remove painting
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+function EmailGate({
+  reason,
+  userId,
+  onClose,
+  onSaved,
+}: {
+  reason: 'nudge' | 'required' | 'signin'
+  userId?: string
+  onClose: () => void
+  onSaved: (email: string) => void
+}) {
+  const [email, setEmail] = useState('')
+  const [state, setState] = useState<'idle' | 'sending' | 'sent-confirm' | 'sent-signin'>('idle')
+  const [err, setErr] = useState('')
+  const redirect = location.origin
+
+  const sendSignIn = async (e: string) => {
+    if (userId) localStorage.setItem(LS.claimFrom, userId)
+    const { error } = await supabase.auth.signInWithOtp({ email: e, options: { emailRedirectTo: redirect } })
+    if (error) throw error
+    setState('sent-signin')
+  }
+
+  const submit = async (ev: React.FormEvent) => {
+    ev.preventDefault()
+    const e = email.trim().toLowerCase()
+    if (!/^\S+@\S+\.\S+$/.test(e)) {
+      setErr('That email doesn’t look right.')
+      return
+    }
+    setErr('')
+    setState('sending')
+    try {
+      if (reason === 'signin') {
+        await sendSignIn(e)
+        return
+      }
+      const { error } = await supabase.auth.updateUser({ email: e }, { emailRedirectTo: redirect })
+      if (error) {
+        if ((error as any).code === 'email_exists' || /already/i.test(error.message)) {
+          await sendSignIn(e)
+          return
+        }
+        throw error
+      }
+      setState('sent-confirm')
+      onSavedRef.current = () => onSaved(e)
+    } catch (x: any) {
+      setState('idle')
+      setErr(x?.message || 'Something went wrong. Try again.')
+    }
+  }
+  const onSavedRef = useRef<() => void>()
+
+  if (state === 'sent-confirm')
+    return (
+      <Modal onClose={() => onSavedRef.current?.()}>
+        <h2>Your boards are saved</h2>
+        <p>
+          We sent a link to <strong>{email}</strong>. Click it to confirm your email. Use that same email any time to
+          open your boards on another device.
+        </p>
+        <button className="btn primary" onClick={() => onSavedRef.current?.()}>
+          Keep going
+        </button>
+      </Modal>
+    )
+  if (state === 'sent-signin')
+    return (
+      <Modal onClose={onClose}>
+        <h2>Check your email</h2>
+        <p>
+          We sent a sign-in link to <strong>{email}</strong>. Open it on this device to see your boards
+          {reason === 'signin' ? '' : ', including what you just added'}.
+        </p>
+        <button className="btn" onClick={onClose}>
+          OK
+        </button>
+      </Modal>
+    )
+
+  return (
+    <Modal onClose={onClose}>
+      {reason === 'signin' ? (
+        <>
+          <h2>Open your boards</h2>
+          <p>Enter the email you saved your boards with. We’ll send you a link, no password needed.</p>
+        </>
+      ) : (
+        <>
+          <h2>Save your boards</h2>
+          <p>
+            Enter your email so your boards don’t get lost, and so you can open them on your phone or computer.
+            No password needed.
+          </p>
+        </>
+      )}
+      <form onSubmit={submit} className="gate-form">
+        <input
+          type="email"
+          autoFocus
+          autoComplete="email"
+          placeholder="you@example.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <button className="btn primary" disabled={state === 'sending'}>
+          {state === 'sending' ? 'Sending…' : reason === 'signin' ? 'Send link' : 'Save my boards'}
+        </button>
+      </form>
+      {err && <p className="err">{err}</p>}
+      {reason === 'nudge' && (
+        <button className="link" onClick={onClose}>
+          Not now
+        </button>
+      )}
+      <p className="fine">
+        You’ll also get emails from Chelsea Lang about painting. Unsubscribe any time. Images you add are private to you
+        unless you share them, and are for your own reference.
+      </p>
+    </Modal>
+  )
+}
+
+function ShareModal({ userId, onClose }: { userId: string; onClose: () => void }) {
+  const [enabled, setEnabled] = useState(false)
+  const [token, setToken] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    supabase
+      .from('profiles')
+      .select('share_enabled, share_token')
+      .eq('id', userId)
+      .single()
+      .then(({ data }) => {
+        if (data) {
+          setEnabled(data.share_enabled)
+          setToken(data.share_token)
+        }
+        setLoading(false)
+      })
+  }, [userId])
+  const toggle = async () => {
+    const t = token || crypto.randomUUID()
+    const next = !enabled
+    setEnabled(next)
+    setToken(t)
+    await supabase.from('profiles').update({ share_enabled: next, share_token: t }).eq('id', userId)
+  }
+  const link = token ? `${location.origin}/s/${token}` : ''
+  return (
+    <Modal onClose={onClose}>
+      <h2>Share your boards</h2>
+      <p>Turn on a view-only link to show your boards to your mentor or a friend. They can look but can’t change anything.</p>
+      {loading ? (
+        <p>Loading…</p>
+      ) : (
+        <>
+          <label className="toggle">
+            <input type="checkbox" checked={enabled} onChange={toggle} />
+            <span>{enabled ? 'Sharing is on' : 'Sharing is off'}</span>
+          </label>
+          {enabled && link && (
+            <div className="share-link">
+              <input readOnly value={link} onFocus={(e) => e.target.select()} />
+              <button
+                className="btn primary"
+                onClick={() => {
+                  navigator.clipboard.writeText(link)
+                  setCopied(true)
+                  setTimeout(() => setCopied(false), 2000)
+                }}
+              >
+                {copied ? 'Copied' : 'Copy link'}
+              </button>
+            </div>
+          )}
+          <p className="fine">Anyone with the link can view your boards. Turn sharing off any time to stop the link from working.</p>
+        </>
+      )}
+    </Modal>
+  )
+}
+
+// ======================================================================
+// Shared, read-only view
+// ======================================================================
+
+function SharedView({ token }: { token: string }) {
+  const [data, setData] = useState<{ notes: Record<string, string>; paintings: Painting[] } | null | 'missing'>(null)
+  const [urls, setUrls] = useState<Record<string, string>>({})
+  const [tab, setTab] = useState<'style' | 'portfolio' | 'taste' | 'notes'>('style')
+  const [open, setOpen] = useState<Painting | null>(null)
+
+  useEffect(() => {
+    supabase.rpc('get_shared_boards', { token }).then(async ({ data, error }) => {
+      if (error || !data) return setData('missing')
+      setData(data)
+      const paths = (data.paintings as Painting[]).flatMap((p) => [p.thumb_path, p.path])
+      setUrls(await signUrls(paths))
+    })
+  }, [token])
+
+  if (data === null) return <div className="center-msg">Loading…</div>
+  if (data === 'missing') return <div className="center-msg">This board isn’t shared right now.</div>
+
+  const taste = data.paintings.filter((p) => p.board === 'taste')
+  const style = taste.filter((p) => p.style_status === 'keep').sort((a, b) => (a.style_order ?? 0) - (b.style_order ?? 0))
+  const portfolio = data.paintings.filter((p) => p.board === 'portfolio')
+  const tabs = [
+    { k: 'style', l: `Style board (${style.length})` },
+    { k: 'portfolio', l: `Their work (${portfolio.length})` },
+    { k: 'taste', l: `Taste (${taste.length})` },
+    { k: 'notes', l: 'Notes' },
+  ] as const
+
+  return (
+    <div className="app">
+      <header className="top">
+        <div className="brand">{APP_NAME}</div>
+        <nav className="steps">
+          {tabs.map((t) => (
+            <button key={t.k} className={`step-tab ${tab === t.k ? 'on' : ''}`} onClick={() => setTab(t.k)}>
+              <span className="lbl">{t.l}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="top-actions">
+          <span className="viewonly">View only</span>
+        </div>
+      </header>
+      <main className="content">
+        {tab === 'notes' ? (
+          <div className="notes">
+            {CATEGORIES.map((c) => (
+              <div key={c.key} className="note">
+                <span className="note-h">{c.label}</span>
+                <p className="note-read">{data.notes?.[c.key] || <em>No notes</em>}</p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Masonry items={tab === 'style' ? style : tab === 'portfolio' ? portfolio : taste} urls={urls} onOpen={setOpen} />
+        )}
+      </main>
+      {open && (
+        <Modal onClose={() => setOpen(null)} wide>
+          <div className="detail">
+            <div className="detail-img">
+              <img src={urls[open.path] || urls[open.thumb_path]} alt="" />
+            </div>
+            <div className="detail-side">
+              {open.artist && <p><strong>{open.artist}</strong></p>}
+              {open.source_url && (
+                <a className="src" href={open.source_url} target="_blank" rel="noreferrer">
+                  Open {hostOf(open.source_url)} ↗
+                </a>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
