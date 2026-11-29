@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
   APP_NAME, CATEGORIES, configured, supabase, signUrls, addPainting, fetchImageByLink,
-  isInstagram, looksLikeUrl, hostOf, BUCKET, type Board, type Painting,
+  isInstagram, looksLikeUrl, hostOf, BUCKET, isPinterestBoard, fetchPinterestBoard,
+  type Board, type Painting, type BoardPin,
 } from './lib'
 import { ArrangeGrid } from './Arrange'
 
@@ -39,6 +40,7 @@ function Main() {
   const [open, setOpen] = useState<Painting | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const [checked, setChecked] = useState(false)
+  const [picker, setPicker] = useState<{ board: Board; link: string } | null>(null)
 
   const user = session?.user
   const email = user?.email || ''
@@ -147,6 +149,32 @@ function Main() {
     [addFiles],
   )
 
+  const importPins = useCallback(
+    async (board: Board, pins: BoardPin[]) => {
+      if (!user || !pins.length) return
+      setBusy({ done: 0, total: pins.length })
+      let failed = 0
+      for (let i = 0; i < pins.length; i++) {
+        try {
+          const blob = await fetchImageByLink(pins[i].image)
+          const p = await addPainting(user.id, board, blob, pins[i].pinUrl)
+          setPaintings((ps) => [...ps, p])
+        } catch (e) {
+          console.error(e)
+          failed++
+        }
+        setBusy({ done: i + 1, total: pins.length })
+      }
+      setBusy(null)
+      setToast(
+        failed
+          ? `Imported ${pins.length - failed} of ${pins.length}. ${failed} didn’t come through.`
+          : `Imported ${pins.length} painting${pins.length === 1 ? '' : 's'}.`,
+      )
+    },
+    [user],
+  )
+
   // ---- updating
   const updatePainting = useCallback(async (id: string, patch: Partial<Painting>) => {
     setPaintings((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)))
@@ -200,6 +228,7 @@ function Main() {
             urls={urls}
             onFiles={addFiles}
             onLink={addLink}
+            onPinterest={(link) => setPicker({ board: 'taste', link })}
             onOpen={setOpen}
             busy={busy}
             emptyHint="Start here: add a painting you wish you’d made. Upload it, drag it in, or paste a link to an Instagram post or an artist’s website."
@@ -213,6 +242,7 @@ function Main() {
             urls={urls}
             onFiles={addFiles}
             onLink={addLink}
+            onPinterest={(link) => setPicker({ board: 'portfolio', link })}
             onOpen={setOpen}
             busy={busy}
             emptyHint="No paintings yet. Add a few of yours above."
@@ -253,6 +283,18 @@ function Main() {
           onDelete={() => {
             deletePainting(open)
             setOpen(null)
+          }}
+        />
+      )}
+
+      {picker && (
+        <PinterestPicker
+          initialLink={picker.link}
+          onClose={() => setPicker(null)}
+          onImport={(pins) => {
+            const b = picker.board
+            setPicker(null)
+            importPins(b, pins)
           }}
         />
       )}
@@ -299,6 +341,7 @@ function BoardStep(props: {
   urls: Record<string, string>
   onFiles: (b: Board, f: Blob[], src?: string | null) => Promise<void>
   onLink: (b: Board, link: string) => Promise<true | string>
+  onPinterest: (link: string) => void
   onOpen: (p: Painting) => void
   busy: unknown
   emptyHint: string
@@ -308,7 +351,7 @@ function BoardStep(props: {
     <section>
       <h1>{props.title}</h1>
       <p className="intro">{props.intro}</p>
-      <AddPanel board={board} onFiles={onFiles} onLink={onLink} />
+      <AddPanel board={board} onFiles={onFiles} onLink={onLink} onPinterest={props.onPinterest} />
       <div className="count">
         {items.length} painting{items.length === 1 ? '' : 's'}
       </div>
@@ -348,10 +391,12 @@ function AddPanel({
   board,
   onFiles,
   onLink,
+  onPinterest,
 }: {
   board: Board
   onFiles: (b: Board, f: Blob[], src?: string | null) => Promise<void>
   onLink: (b: Board, link: string) => Promise<true | string>
+  onPinterest: (link: string) => void
 }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const shotRef = useRef<HTMLInputElement>(null)
@@ -365,6 +410,12 @@ function AddPanel({
     l = l.trim()
     if (!looksLikeUrl(l)) {
       setLinkErr('Paste a full link, starting with https://')
+      return
+    }
+    if (isPinterestBoard(l)) {
+      setLink('')
+      setLinkErr('')
+      onPinterest(l)
       return
     }
     setWorking(true)
@@ -439,6 +490,9 @@ function AddPanel({
       <div className="add-main">
         <button className="btn primary" onClick={() => fileRef.current?.click()}>
           Upload images
+        </button>
+        <button className="btn" onClick={() => onPinterest('')}>
+          Import from a Pinterest board
         </button>
         <span className="or">or drag images here from your computer or another browser tab, or paste a copied image</span>
         <input
@@ -1025,6 +1079,119 @@ function SignIn() {
         </p>
       </div>
     </div>
+  )
+}
+
+function PinterestPicker({
+  initialLink,
+  onClose,
+  onImport,
+}: {
+  initialLink: string
+  onClose: () => void
+  onImport: (pins: BoardPin[]) => void
+}) {
+  const [link, setLink] = useState(initialLink)
+  const [pins, setPins] = useState<BoardPin[] | null>(null)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [loading, setLoading] = useState(false)
+  const [err, setErr] = useState('')
+
+  const load = async (l: string) => {
+    if (!l.trim()) return
+    setLoading(true)
+    setErr('')
+    setPins(null)
+    try {
+      const ps = await fetchPinterestBoard(l)
+      setPins(ps)
+      setPicked(new Set())
+    } catch (e: any) {
+      setErr(e.message)
+    }
+    setLoading(false)
+  }
+
+  useEffect(() => {
+    if (initialLink) load(initialLink)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const toggle = (id: string) =>
+    setPicked((s) => {
+      const n = new Set(s)
+      n.has(id) ? n.delete(id) : n.add(id)
+      return n
+    })
+
+  return (
+    <Modal onClose={onClose} wide>
+      <h2>Import from a Pinterest board</h2>
+      <p>Paste the link to one of your public boards. Then pick the paintings you want to bring over.</p>
+      <form
+        className="gate-form"
+        onSubmit={(e) => {
+          e.preventDefault()
+          load(link)
+        }}
+      >
+        <input
+          type="url"
+          autoFocus={!initialLink}
+          placeholder="https://www.pinterest.com/yourname/boardname/"
+          value={link}
+          onChange={(e) => setLink(e.target.value)}
+        />
+        <button className="btn" disabled={loading || !link.trim()}>
+          {loading ? 'Loading…' : 'Show pins'}
+        </button>
+      </form>
+      {err && <p className="err">{err}</p>}
+      {pins && (
+        <>
+          <div className="pick-bar">
+            <span>
+              {picked.size} of {pins.length} selected
+            </span>
+            <button className="link" onClick={() => setPicked(new Set(pins.map((p) => p.id)))}>
+              Select all
+            </button>
+            <button className="link" onClick={() => setPicked(new Set())}>
+              Clear
+            </button>
+          </div>
+          <div className="pick-grid">
+            {pins.map((p) => (
+              <button
+                key={p.id}
+                className={`pick ${picked.has(p.id) ? 'on' : ''}`}
+                onClick={() => toggle(p.id)}
+                title={p.title}
+              >
+                <img src={p.thumb} alt={p.title} loading="lazy" referrerPolicy="no-referrer" />
+                <span className="pick-check">{picked.has(p.id) ? '✓' : ''}</span>
+              </button>
+            ))}
+          </div>
+          <p className="fine">
+            Pinterest shares only a board’s most recent pins this way. For older ones, add them by link with the link
+            box.
+          </p>
+          <div className="pick-actions">
+            <button className="btn ghost" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              className="btn primary"
+              disabled={!picked.size}
+              onClick={() => onImport(pins.filter((p) => picked.has(p.id)))}
+            >
+              Import {picked.size || ''} painting{picked.size === 1 ? '' : 's'}
+            </button>
+          </div>
+        </>
+      )}
+    </Modal>
   )
 }
 

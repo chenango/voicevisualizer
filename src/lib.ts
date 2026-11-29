@@ -138,3 +138,24 @@ export async function signUrls(paths: string[]): Promise<Record<string, string>>
   })
   return out
 }
+
+export function isPinterestBoard(link: string) {
+  try {
+    const u = new URL(link.trim())
+    if (u.hostname === 'pin.it') return true
+    if (!/(^|\.)pinterest\.[a-z.]+$/i.test(u.hostname)) return false
+    const parts = u.pathname.split('/').filter(Boolean)
+    return parts.length >= 2 && parts[0] !== 'pin'
+  } catch {
+    return false
+  }
+}
+
+export type BoardPin = { id: string; image: string; thumb: string; pinUrl: string | null; title: string }
+
+export async function fetchPinterestBoard(link: string): Promise<BoardPin[]> {
+  const r = await fetch(`/api/pinterest-board?url=${encodeURIComponent(link.trim())}`)
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.error || 'Couldn’t read that board.')
+  return j.pins
+}
