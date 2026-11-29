@@ -100,3 +100,73 @@ function SortableTile({
     </div>
   )
 }
+
+// ---------------- Reference Test grid ----------------
+
+export type RefItem = { id: string; src: string; w: number; h: number }
+type GridItem = { id: string; src?: string; ratio: number; isRef: boolean }
+
+export function RefGrid({
+  items,
+  reveal,
+  onReorder,
+  onRemove,
+}: {
+  items: GridItem[]
+  reveal: boolean
+  onReorder: (ids: string[]) => void
+  onRemove: (id: string) => void
+}) {
+  const [active, setActive] = useState<GridItem | null>(null)
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
+  const ids = items.map((i) => i.id)
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragStart={(e) => setActive(items.find((i) => i.id === e.active.id) || null)}
+      onDragCancel={() => setActive(null)}
+      onDragEnd={(e) => {
+        setActive(null)
+        const { active, over } = e
+        if (!over || active.id === over.id) return
+        onReorder(arrayMove(ids, ids.indexOf(String(active.id)), ids.indexOf(String(over.id))))
+      }}
+    >
+      <SortableContext items={ids} strategy={rectSortingStrategy}>
+        <div className="ref-grid">
+          {items.map((it) => (
+            <RefTile key={it.id} it={it} reveal={reveal} onRemove={onRemove} />
+          ))}
+        </div>
+      </SortableContext>
+      <DragOverlay>
+        {active?.src ? <img className="ref-overlay" src={active.src} style={{ aspectRatio: active.ratio }} alt="" /> : null}
+      </DragOverlay>
+    </DndContext>
+  )
+}
+
+function RefTile({ it, reveal, onRemove }: { it: GridItem; reveal: boolean; onRemove: (id: string) => void }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: it.id })
+  return (
+    <div
+      ref={setNodeRef}
+      className={`ref-tile ${isDragging ? 'dragging' : ''} ${it.isRef && reveal ? 'revealed' : ''}`}
+      style={{ transform: CSS.Transform.toString(transform), transition, flexGrow: it.ratio, width: `${it.ratio * 190}px` }}
+      {...attributes}
+      {...listeners}
+    >
+      {it.src ? <img src={it.src} alt="" draggable={false} style={{ aspectRatio: it.ratio }} /> : <div className="ph" style={{ aspectRatio: it.ratio }} />}
+      {it.isRef && reveal && (
+        <button className="arr-x" title="Remove this reference" onPointerDown={(e) => e.stopPropagation()} onClick={() => onRemove(it.id)}>
+          ×
+        </button>
+      )}
+    </div>
+  )
+}

@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
-  APP_NAME, CATEGORIES, configured, supabase, signUrls, addPainting, fetchImageByLink,
+  APP_NAME, CATEGORIES, GAP_SIDES, BOOTCAMP_URL, configured, supabase, signUrls, addPainting, fetchImageByLink,
   isInstagram, looksLikeUrl, hostOf, BUCKET, isPinterestBoard, fetchPinterestBoard,
   type Board, type Painting, type BoardPin,
 } from './lib'
-import { ArrangeGrid } from './Arrange'
+import { ArrangeGrid, RefGrid, type RefItem } from './Arrange'
 
 const STEPS = [
-  { key: 'taste', label: 'Taste' },
-  { key: 'portfolio', label: 'Your work' },
-  { key: 'cut', label: 'Style cut' },
+  { key: 'taste', label: 'Taste Inspiration' },
+  { key: 'cut', label: 'Style Inspiration' },
   { key: 'arrange', label: 'Arrange' },
-  { key: 'compare', label: 'Compare' },
+  { key: 'portfolio', label: 'Your Work' },
+  { key: 'compare', label: 'Style Analysis' },
+  { key: 'gap', label: 'Gap Map' },
+  { key: 'reference', label: 'Reference Test' },
 ] as const
 type StepKey = (typeof STEPS)[number]['key']
 
@@ -217,11 +219,16 @@ function Main() {
       </header>
 
       <main className="content">
+        {loaded && (
+          <div className="eyebrow">
+            Step {stepIdx + 1} of {STEPS.length} · {STEPS[stepIdx]?.label}
+          </div>
+        )}
         {!loaded ? (
           <div className="center-msg">Loading your boards…</div>
         ) : step === 'taste' ? (
           <BoardStep
-            title="Gather paintings you wish you’d made"
+            title="Gather the art you love"
             intro="Add every painting that pulls at you: your favorite painters, new finds, anything that captures what you’re going for. Don’t edit yet. You’ll narrow it down later."
             board="taste"
             items={taste}
@@ -251,8 +258,12 @@ function Main() {
           <CutStep taste={taste} urls={urls} update={updatePainting} goTaste={() => setStep('taste')} />
         ) : step === 'arrange' ? (
           <ArrangeStep style={style} urls={urls} update={updatePainting} onOpen={setOpen} goCut={() => setStep('cut')} />
+        ) : step === 'compare' ? (
+          <CompareStep portfolio={portfolio} style={style} urls={urls} onOpen={setOpen} />
+        ) : step === 'gap' ? (
+          <GapMapStep portfolio={portfolio} style={style} urls={urls} userId={user!.id} onOpen={setOpen} />
         ) : (
-          <CompareStep portfolio={portfolio} style={style} urls={urls} userId={user!.id} />
+          <ReferenceStep style={style} urls={urls} goCut={() => setStep('cut')} />
         )}
 
         {next && loaded && (
@@ -366,13 +377,15 @@ function BoardStep(props: {
 
 function Masonry({ items, urls, onOpen }: { items: Painting[]; urls: Record<string, string>; onOpen?: (p: Painting) => void }) {
   return (
-    <div className="masonry">
-      {items.map((p) => (
-        <button key={p.id} className="tile" onClick={() => onOpen?.(p)} disabled={!onOpen}>
-          <Thumb p={p} urls={urls} />
-          {(p.artist || p.source_url) && <span className="tile-cap">{p.artist || hostOf(p.source_url)}</span>}
-        </button>
-      ))}
+    <div className="well">
+      <div className="masonry">
+        {items.map((p) => (
+          <button key={p.id} className="tile" onClick={() => onOpen?.(p)} disabled={!onOpen}>
+            <Thumb p={p} urls={urls} />
+            {(p.artist || p.source_url) && <span className="tile-cap">{p.artist || hostOf(p.source_url)}</span>}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
@@ -613,10 +626,10 @@ function CutStep({
   if (!taste.length)
     return (
       <section>
-        <h1>The style cut</h1>
-        <p className="intro">Add paintings to your taste board first. Then come back to narrow them down.</p>
+        <h1>Choose your Style Inspiration</h1>
+        <p className="intro">Add paintings to your Taste Inspiration board first. Then come back to narrow them down.</p>
         <button className="btn" onClick={goTaste}>
-          Go to Taste
+          Go to Taste Inspiration
         </button>
       </section>
     )
@@ -627,12 +640,12 @@ function CutStep({
   if (!current || reviewing)
     return (
       <section>
-        <h1>The style cut</h1>
+        <h1>Choose your Style Inspiration</h1>
         <p className="intro">
-          {kept} of {taste.length} paintings made your style board. Tap any painting to switch it between kept and
-          skipped.
+          {kept} of {taste.length} paintings made your Style Inspiration board. Tap any painting to switch it between
+          kept and skipped.
         </p>
-        <div className="masonry">
+        <div className="well"><div className="masonry">
           {taste.map((p) => (
             <button
               key={p.id}
@@ -650,7 +663,7 @@ function CutStep({
               <span className="badge">{p.style_status === 'keep' ? 'Kept' : 'Skipped'}</span>
             </button>
           ))}
-        </div>
+        </div></div>
         {reviewing && pending.length > 0 && (
           <button className="btn" onClick={() => setReviewing(false)}>
             Back to sorting
@@ -661,10 +674,10 @@ function CutStep({
 
   return (
     <section className="cut">
-      <h1>The style cut</h1>
+      <h1>Choose your Style Inspiration</h1>
       <p className="intro">
-        Go through your taste board one painting at a time. Keep only the 10 out of 10s: the paintings with just
-        about everything you want in your own work.
+        Go through your Taste Inspiration board one painting at a time. Keep only the 10 out of 10s: the paintings
+        with just about everything you want in your own work.
       </p>
       <div className="cut-card">
         <div className="cut-img">
@@ -678,7 +691,7 @@ function CutStep({
           <p>Is this a painting you couldn’t live without making?</p>
           <div className="medium-check">
             <strong>Check the medium.</strong> If you paint in oil, skip watercolors, pastels, drawings, digital work
-            and photographs, even ones you love. They can stay on your taste board.
+            and photographs, even ones you love. They can stay on your Taste Inspiration board.
           </div>
           {current.source_url && (
             <a className="src" href={current.source_url} target="_blank" rel="noreferrer">
@@ -728,21 +741,22 @@ function ArrangeStep({
   if (!style.length)
     return (
       <section>
-        <h1>Arrange your style board</h1>
-        <p className="intro">Your style board is empty. Make the style cut first.</p>
+        <h1>Arrange your Style Inspiration</h1>
+        <p className="intro">Your Style Inspiration board is empty. Choose your 10 out of 10s first.</p>
         <button className="btn" onClick={goCut}>
-          Go to Style cut
+          Go to Style Inspiration
         </button>
       </section>
     )
   return (
     <section>
-      <h1>Arrange your style board</h1>
+      <h1>Arrange your Style Inspiration</h1>
       <ol className="arrange-steps">
         <li>Drag similar paintings next to each other, so they form groups.</li>
         <li>Move the groups you’re most drawn to toward the top.</li>
         <li>Move the groups you’re least motivated to pursue right now toward the bottom.</li>
       </ol>
+      <div className="well">
       <ArrangeGrid
         items={style}
         urls={urls}
@@ -754,6 +768,7 @@ function ArrangeStep({
         onRemove={(p) => update(p.id, { style_status: 'skip' })}
         onOpen={onOpen}
       />
+      </div>
     </section>
   )
 }
@@ -766,78 +781,239 @@ function CompareStep({
   portfolio,
   style,
   urls,
+  onOpen,
+}: {
+  portfolio: Painting[]
+  style: Painting[]
+  urls: Record<string, string>
+  onOpen: (p: Painting) => void
+}) {
+  return (
+    <section>
+      <h1>Put your work beside your Style Inspiration</h1>
+      <p className="intro">
+        Look at the two boards as a whole, the way a juror or gallery would see a body of work. Where do the groups
+        differ? Start with the groups at the top of your Style Inspiration.
+      </p>
+      {!portfolio.length || !style.length ? (
+        <p className="empty">
+          {!style.length ? 'Choose your Style Inspiration first. ' : ''}
+          {!portfolio.length ? 'Add your own paintings in Your Work. ' : ''}
+          Then come back here.
+        </p>
+      ) : (
+        <BoardPair portfolio={portfolio} style={style} urls={urls} onOpen={onOpen} />
+      )}
+      <div className="look-for">
+        <h2>What to look for</h2>
+        <ul>
+          <li>Squint at both boards. Which one has bigger, simpler shapes?</li>
+          <li>Compare the darkest darks and the lightest lights.</li>
+          <li>Look at the color as a whole. Warmer, cooler, brighter or more muted?</li>
+          <li>Zoom in on the edges and brushwork. Where is each board loose, and where is it tight?</li>
+        </ul>
+        <p>You’ll write down what you see in the next step, the Gap Map.</p>
+      </div>
+    </section>
+  )
+}
+
+function BoardPair({
+  portfolio,
+  style,
+  urls,
+  onOpen,
+  short,
+}: {
+  portfolio: Painting[]
+  style: Painting[]
+  urls: Record<string, string>
+  onOpen: (p: Painting) => void
+  short?: boolean
+}) {
+  return (
+    <div className="compare-cols">
+      {[
+        { label: 'Your Work', items: portfolio },
+        { label: 'Style Inspiration, in your order', items: style },
+      ].map((col) => (
+        <div key={col.label}>
+          <div className="col-label">{col.label}</div>
+          <div className={`well scroll ${short ? 'short' : ''}`}>
+            <div className="masonry two">
+              {col.items.map((p) => (
+                <button key={p.id} className="tile" onClick={() => onOpen(p)}>
+                  <Thumb p={p} urls={urls} />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function GapMapStep({
+  portfolio,
+  style,
+  urls,
   userId,
+  onOpen,
 }: {
   portfolio: Painting[]
   style: Painting[]
   urls: Record<string, string>
   userId: string
+  onOpen: (p: Painting) => void
 }) {
-  const [mine, setMine] = useState<string | null>(portfolio[0]?.id ?? null)
-  const [theirs, setTheirs] = useState<string | null>(style[0]?.id ?? null)
-  const a = portfolio.find((p) => p.id === mine) || portfolio[0]
-  const b = style.find((p) => p.id === theirs) || style[0]
-
   return (
     <section>
-      <h1>Put your work beside your style board</h1>
+      <h1>Map your gap</h1>
       <p className="intro">
-        Pick one of your paintings and one from your style board. Look at them side by side and name the
-        differences. Start with the paintings at the top of your style board.
+        Name the key differences between the work you’re aiming for and the work you’re making now, one side of the
+        triangle at a time. Be specific: “my darks are lighter than theirs” helps more than “mine look worse.”
       </p>
-      {!portfolio.length || !style.length ? (
-        <p className="empty">
-          {!portfolio.length ? 'Add your own paintings in step 2. ' : ''}
-          {!style.length ? 'Make your style cut in step 3. ' : ''}
-          Then come back here.
-        </p>
-      ) : (
-        <>
-          <div className="compare-big">
-            <figure>
-              <figcaption>Yours</figcaption>
-              {a && <Thumb p={a} urls={urls} full />}
-            </figure>
-            <figure>
-              <figcaption>Your style board</figcaption>
-              {b && <Thumb p={b} urls={urls} full />}
-            </figure>
-          </div>
-          <div className="compare-strips">
-            <Strip label="Your paintings" items={portfolio} urls={urls} selected={a?.id} onPick={setMine} />
-            <Strip label="Style board, in your order" items={style} urls={urls} selected={b?.id} onPick={setTheirs} />
-          </div>
-        </>
+      {portfolio.length > 0 && style.length > 0 && (
+        <BoardPair portfolio={portfolio} style={style} urls={urls} onOpen={onOpen} short />
       )}
       <Notes userId={userId} />
+      <div className="cta">
+        <h2>Want help closing the gap?</h2>
+        <p>
+          These notes are yours to keep and work from. If you want my eyes on your gap and a plan to close it, that’s
+          what the Alla Prima Bootcamp is for.
+        </p>
+        <a className="btn primary" href={BOOTCAMP_URL} target="_blank" rel="noreferrer">
+          See how the Bootcamp works
+        </a>
+      </div>
     </section>
   )
 }
 
-function Strip({
-  label,
-  items,
-  urls,
-  selected,
-  onPick,
-}: {
-  label: string
-  items: Painting[]
-  urls: Record<string, string>
-  selected?: string
-  onPick: (id: string) => void
-}) {
+function ReferenceStep({ style, urls, goCut }: { style: Painting[]; urls: Record<string, string>; goCut: () => void }) {
+  const [refs, setRefs] = useState<RefItem[]>([])
+  const [order, setOrder] = useState<string[]>(() => style.map((p) => p.id))
+  const [reveal, setReveal] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    // keep new or removed style paintings in sync, without losing placed references
+    setOrder((o) => {
+      const ids = new Set(style.map((p) => p.id))
+      const kept = o.filter((id) => ids.has(id) || id.startsWith('ref-'))
+      const missing = style.map((p) => p.id).filter((id) => !kept.includes(id))
+      return [...kept, ...missing]
+    })
+  }, [style])
+
+  useEffect(() => () => refs.forEach((r) => URL.revokeObjectURL(r.src)), []) // eslint-disable-line
+
+  const addRefs = async (files: File[]) => {
+    for (const f of files.filter((f) => f.type.startsWith('image/'))) {
+      const src = URL.createObjectURL(f)
+      const img = new Image()
+      img.src = src
+      await img.decode().catch(() => {})
+      const r: RefItem = { id: `ref-${crypto.randomUUID()}`, src, w: img.naturalWidth || 4, h: img.naturalHeight || 5 }
+      setRefs((rs) => [...rs, r])
+      setOrder((o) => {
+        const at = Math.floor(Math.random() * (o.length + 1))
+        return [...o.slice(0, at), r.id, ...o.slice(at)]
+      })
+    }
+  }
+
+  const shuffleRefs = () =>
+    setOrder((o) => {
+      let rest = o.filter((id) => !id.startsWith('ref-'))
+      refs.forEach((r) => {
+        const at = Math.floor(Math.random() * (rest.length + 1))
+        rest = [...rest.slice(0, at), r.id, ...rest.slice(at)]
+      })
+      return rest
+    })
+
+  const removeRef = (id: string) => {
+    const r = refs.find((x) => x.id === id)
+    if (r) URL.revokeObjectURL(r.src)
+    setRefs((rs) => rs.filter((x) => x.id !== id))
+    setOrder((o) => o.filter((x) => x !== id))
+  }
+
+  if (!style.length)
+    return (
+      <section>
+        <h1>Test a reference against your Style Inspiration</h1>
+        <p className="intro">Choose your Style Inspiration first, then come back to test a reference.</p>
+        <button className="btn" onClick={goCut}>
+          Go to Style Inspiration
+        </button>
+      </section>
+    )
+
+  const byId = new Map(style.map((p) => [p.id, p]))
+  const items = order
+    .map((id) => {
+      const r = refs.find((x) => x.id === id)
+      if (r) return { id, src: r.src, ratio: r.w / r.h, isRef: true }
+      const p = byId.get(id)
+      if (!p) return null
+      return { id, src: urls[p.thumb_path], ratio: p.width && p.height ? p.width / p.height : 0.8, isRef: false }
+    })
+    .filter(Boolean) as { id: string; src?: string; ratio: number; isRef: boolean }[]
+
   return (
-    <div className="strip">
-      <div className="strip-label">{label}</div>
-      <div className="strip-row">
-        {items.map((p) => (
-          <button key={p.id} className={`strip-item ${p.id === selected ? 'on' : ''}`} onClick={() => onPick(p.id)}>
-            <Thumb p={p} urls={urls} />
-          </button>
-        ))}
+    <section>
+      <h1>Test a reference against your Style Inspiration</h1>
+      <p className="intro">
+        Add a reference photo or a mockup. We’ll drop it somewhere in your Style Inspiration board. Drag it to the spot
+        where it fits best, then scroll the board. If you can scroll past it without noticing it, it belongs. Nothing
+        here is saved.
+      </p>
+      <div className="ref-bar">
+        <button className="btn primary" onClick={() => fileRef.current?.click()}>
+          Add a reference or mockup
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            addRefs(Array.from(e.target.files || []))
+            e.target.value = ''
+          }}
+        />
+        {refs.length > 0 && (
+          <>
+            <button className="btn" onClick={shuffleRefs}>
+              Hide it somewhere new
+            </button>
+            <button className="btn" onClick={() => setReveal(!reveal)}>
+              {reveal ? 'Hide which one it is' : 'Show which one it is'}
+            </button>
+          </>
+        )}
       </div>
-    </div>
+      <div className="well">
+        <RefGrid items={items} reveal={reveal} onReorder={setOrder} onRemove={removeRef} />
+      </div>
+    </section>
+  )
+}
+
+function Triangle() {
+  return (
+    <svg className="triangle" viewBox="0 0 360 250" role="img" aria-label="Signature Style, Confident Technique, Magnetic Compositions">
+      <polygon points="180,28 330,222 30,222" fill="none" stroke="#111" strokeWidth="2" />
+      <text x="180" y="16" textAnchor="middle">Signature Style</text>
+      <text x="30" y="244" textAnchor="start">Confident Technique</text>
+      <text x="330" y="244" textAnchor="end">Magnetic Compositions</text>
+      <text x="180" y="160" textAnchor="middle" className="tri-center">Your gap</text>
+    </svg>
   )
 }
 
@@ -865,14 +1041,18 @@ function Notes({ userId }: { userId: string }) {
   }
   return (
     <div className="notes">
-      <h2>Name the differences</h2>
-      <p className="intro">For each one, write what they do that you don’t yet. These notes are optional and save as you type.</p>
-      {CATEGORIES.map((c) => (
-        <label key={c.key} className="note">
-          <span className="note-h">{c.label}</span>
-          <span className="note-p">{c.prompt}</span>
-          <textarea rows={3} value={notes[c.key] || ''} onChange={(e) => change(c.key, e.target.value)} />
-        </label>
+      <Triangle />
+      {GAP_SIDES.map((side) => (
+        <div key={side.side} className="gap-side">
+          <h2>{side.side}</h2>
+          {side.items.map((c) => (
+            <label key={c.key} className="note">
+              <span className="note-h">{c.label}</span>
+              <span className="note-p">{c.prompt}</span>
+              <textarea rows={3} value={notes[c.key] || ''} onChange={(e) => change(c.key, e.target.value)} />
+            </label>
+          ))}
+        </div>
       ))}
       <div className="save-status">{status}</div>
     </div>
@@ -1008,8 +1188,8 @@ function SignIn() {
           <>
             <h1>Find the style you’re aiming for</h1>
             <p className="intro">
-              Gather the paintings you wish you’d made, narrow them to your style board, and put your own work beside
-              them.
+              Gather the art you love, narrow it to your Style Inspiration, and map the gap between it and your own
+              work.
             </p>
             <p>
               Your boards save to your email, so you can open them on your phone or your computer. No password. We’ll
@@ -1232,7 +1412,7 @@ function ShareModal({ userId, onClose }: { userId: string; onClose: () => void }
         <>
           <label className="toggle">
             <input type="checkbox" checked={enabled} onChange={toggle} />
-            <span>{enabled ? 'Sharing is on' : 'Sharing is off'}</span>
+            <span>{enabled ? 'Sharing is on. Uncheck this box to turn it off.' : 'Check this box to turn on sharing'}</span>
           </label>
           {enabled && link && (
             <div className="share-link">
@@ -1285,7 +1465,7 @@ function SharedView({ token }: { token: string }) {
     { k: 'style', l: `Style board (${style.length})` },
     { k: 'portfolio', l: `Their work (${portfolio.length})` },
     { k: 'taste', l: `Taste (${taste.length})` },
-    { k: 'notes', l: 'Notes' },
+    { k: 'notes', l: 'Gap Map' },
   ] as const
 
   return (
@@ -1306,10 +1486,15 @@ function SharedView({ token }: { token: string }) {
       <main className="content">
         {tab === 'notes' ? (
           <div className="notes">
-            {CATEGORIES.map((c) => (
-              <div key={c.key} className="note">
-                <span className="note-h">{c.label}</span>
-                <p className="note-read">{data.notes?.[c.key] || <em>No notes</em>}</p>
+            {GAP_SIDES.map((side) => (
+              <div key={side.side} className="gap-side">
+                <h2>{side.side}</h2>
+                {side.items.map((c) => (
+                  <div key={c.key} className="note">
+                    <span className="note-h">{c.label}</span>
+                    <p className="note-read">{data.notes?.[c.key] || <em>No notes</em>}</p>
+                  </div>
+                ))}
               </div>
             ))}
           </div>

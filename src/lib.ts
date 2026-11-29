@@ -25,14 +25,37 @@ export type Painting = {
   created_at: string
 }
 
-export const CATEGORIES: { key: string; label: string; prompt: string }[] = [
-  { key: 'composition', label: 'Composition', prompt: 'Where do they place the figure, and how much space is around it? How big are the big shapes? Where do yours differ?' },
-  { key: 'light', label: 'Light', prompt: 'Where is the light coming from, how hard or soft is it, and how dark do the shadows go? What light do you paint in now?' },
-  { key: 'color', label: 'Color', prompt: 'Warm or cool? Bright or muted? Where do the strongest colors sit? How does your color compare?' },
-  { key: 'paint', label: 'Paint handling', prompt: 'Look at the edges, the brushstrokes and how thick the paint is. Where is it loose, and where is it tight?' },
-  { key: 'drawing', label: 'Drawing', prompt: 'How exact is the drawing? What do they leave out or simplify? How does that compare to how you draw?' },
-  { key: 'reference', label: 'Reference', prompt: 'What would it take to set up and shoot references like these? The light, the model, the clothes, the setting?' },
+export const BOOTCAMP_URL = 'https://www.allaprimabootcamp.com/'
+
+// Gap Map: organized by the three sides of Chelsea's triangle
+export const GAP_SIDES: { side: string; items: { key: string; label: string; prompt: string }[] }[] = [
+  {
+    side: 'Signature Style',
+    items: [
+      {
+        key: 'style',
+        label: 'Style',
+        prompt: 'If your painting were hung among your Style Inspiration, would a stranger spot it right away? What gives it away?',
+      },
+    ],
+  },
+  {
+    side: 'Confident Technique',
+    items: [
+      { key: 'drawing', label: 'Drawing & value', prompt: 'How exact is their drawing, and what do they leave out? How light are their lights and how dark their darks, compared to yours?' },
+      { key: 'color', label: 'Color', prompt: 'Warm or cool? Bright or muted? Where do their strongest colors sit, and where do yours?' },
+      { key: 'paint', label: 'Brushwork & edges', prompt: 'Look at their brushstrokes, edges and how thick the paint is. Where is it loose, and where is it tight? Where is yours?' },
+    ],
+  },
+  {
+    side: 'Magnetic Compositions',
+    items: [
+      { key: 'composition', label: 'Composition', prompt: 'Where do they place the subject, and how much space is around it? How big are the big shapes? Where do yours differ?' },
+      { key: 'reference', label: 'Reference', prompt: 'What would it take to set up and shoot references like theirs? The light, the model, the clothes, the setting?' },
+    ],
+  },
 ]
+export const CATEGORIES = GAP_SIDES.flatMap((s) => s.items)
 
 // ---------- image processing ----------
 
