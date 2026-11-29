@@ -1,4 +1,4 @@
-/* Voice Visualizer
+/* Brushprint
    The interface is light and high-contrast, in neutral black and white, so it never competes with the paintings.
    Paintings always sit in a "well" of true neutral midtone gray. */
 :root {
@@ -253,3 +253,5 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .step-tab.locked-tab { opacity: .5; }
 .step-tab.locked-tab:hover { opacity: .8; }
 .step-tab .lock { color: var(--muted); margin-left: -.1rem; }
+.signin-card .brand { margin-bottom: .2rem; }
+.tagline { font-size: .9rem; color: var(--muted); margin-bottom: 1.3rem; }

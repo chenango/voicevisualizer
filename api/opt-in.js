@@ -4,7 +4,7 @@
 // Vercel environment variables:
 //   GHL_PRIVATE_TOKEN  Private Integration token (contacts.write)
 //   GHL_LOCATION_ID    GHL sub-account (location) ID
-//   GHL_TAG            tag to add, e.g. voicevisualizer-optin
+//   GHL_TAG            tag to add, e.g. brushprint-optin
 //   VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY (already set for the app)
 
 const GHL = 'https://services.leadconnectorhq.com'
@@ -12,7 +12,7 @@ const GHL = 'https://services.leadconnectorhq.com'
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end()
   const { GHL_PRIVATE_TOKEN, GHL_LOCATION_ID } = process.env
-  const tag = process.env.GHL_TAG || 'voicevisualizer-optin'
+  const tag = process.env.GHL_TAG || 'brushprint-optin'
   if (!GHL_PRIVATE_TOKEN || !GHL_LOCATION_ID) return res.status(200).json({ skipped: 'GHL not configured' })
 
   // Confirm who is signed in, using their Supabase session
@@ -35,7 +35,7 @@ export default async function handler(req, res) {
   const up = await fetch(`${GHL}/contacts/upsert`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ locationId: GHL_LOCATION_ID, email: user.email, source: 'Voice Visualizer™' }),
+    body: JSON.stringify({ locationId: GHL_LOCATION_ID, email: user.email, source: 'Brushprint™' }),
   })
   const upBody = await up.json().catch(() => ({}))
   const contactId = upBody?.contact?.id

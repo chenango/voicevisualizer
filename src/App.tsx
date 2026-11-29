@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
-  APP_NAME, CATEGORIES, GAP_SIDES, configured, supabase, signUrls, addPainting, fetchImageByLink,
+  APP_NAME, TAGLINE, CATEGORIES, GAP_SIDES, configured, supabase, signUrls, addPainting, fetchImageByLink,
   isInstagram, looksLikeUrl, hostOf, BUCKET, isPinterestBoard, fetchPinterestBoard,
   type Board, type Painting, type BoardPin,
 } from './lib'
@@ -1205,10 +1205,11 @@ function SignIn() {
         <div className="brand">{APP_NAME}</div>
         {stage === 'email' ? (
           <>
-            <h1>Find the style you’re aiming for</h1>
+            <div className="tagline">{TAGLINE}</div>
+            <h1>Find your brushprint</h1>
             <p className="intro">
-              Gather the art you love, narrow it to your Style Inspiration, and map the gap between it and your own
-              work.
+              Your brushprint is the look that makes your work recognizable from across the room, before anyone reads
+              the signature. Gather the art you love, then curate it down to the style you’re aiming for.
             </p>
             <p>
               Your boards save to your email, so you can open them on your phone or your computer. No password. We’ll
