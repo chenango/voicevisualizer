@@ -182,3 +182,8 @@ export async function fetchPinterestBoard(link: string): Promise<BoardPin[]> {
   if (!r.ok) throw new Error(j.error || 'Couldn’t read that board.')
   return j.pins
 }
+
+export const VSL_URL = 'https://youtu.be/jwwrb7TnZKA'
+
+export type Project = { id: string; user_id: string; name: string; created_at: string }
+export type Pick = { project_id: string; painting_id: string; status: 'keep' | 'skip'; created_at: string }

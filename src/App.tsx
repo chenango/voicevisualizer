@@ -1,21 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
-  APP_NAME, CATEGORIES, GAP_SIDES, BOOTCAMP_URL, configured, supabase, signUrls, addPainting, fetchImageByLink,
+  APP_NAME, CATEGORIES, GAP_SIDES, configured, supabase, signUrls, addPainting, fetchImageByLink,
   isInstagram, looksLikeUrl, hostOf, BUCKET, isPinterestBoard, fetchPinterestBoard,
   type Board, type Painting, type BoardPin,
 } from './lib'
 import { ArrangeGrid, RefGrid, type RefItem } from './Arrange'
+import { useMentee, useProjects, Locked, LockIcon, ProjectsStep, projectBoard, type ProjectsApi } from './Mentee'
 
 const STEPS = [
-  { key: 'taste', label: 'Taste Inspiration' },
-  { key: 'cut', label: 'Style Inspiration' },
-  { key: 'arrange', label: 'Arrange' },
-  { key: 'portfolio', label: 'Your Work' },
-  { key: 'compare', label: 'Style Analysis' },
-  { key: 'gap', label: 'Gap Map' },
-  { key: 'reference', label: 'Reference Test' },
+  { key: 'taste', label: 'Taste Inspiration', mentee: false },
+  { key: 'cut', label: 'Style Inspiration', mentee: false },
+  { key: 'arrange', label: 'Arrange', mentee: false },
+  { key: 'portfolio', label: 'Your Work', mentee: false },
+  { key: 'compare', label: 'Style Analysis', mentee: false },
+  { key: 'gap', label: 'Gap Map', mentee: true },
+  { key: 'reference', label: 'Reference Test', mentee: true },
+  { key: 'projects', label: 'Project Boards', mentee: true },
 ] as const
+const FREE_COUNT = STEPS.filter((s) => !s.mentee).length
+
+const LOCKED_COPY: Record<string, { title: string; what: string }> = {
+  gap: {
+    title: 'Gap Map',
+    what: 'Map the key differences between the work you’re aiming for and the work you’re making now, one side of the triangle at a time: Signature Style, Confident Technique and Magnetic Compositions.',
+  },
+  reference: {
+    title: 'Reference Test',
+    what: 'Drop a reference photo or mockup into your Style Inspiration or a project board, and see whether it blends in before you spend hours painting it.',
+  },
+  projects: {
+    title: 'Project Boards',
+    what: 'Curate your Style Inspiration down to one series, show or painting, so you can plan that body of work with only the paintings that matter for it.',
+  },
+}
 type StepKey = (typeof STEPS)[number]['key']
 
 const LS = { step: 'sb_step' }
@@ -43,6 +61,8 @@ function Main() {
   const [shareOpen, setShareOpen] = useState(false)
   const [checked, setChecked] = useState(false)
   const [picker, setPicker] = useState<{ board: Board; link: string } | null>(null)
+  const [isMentee, setIsMentee] = useMentee(session?.user?.id)
+  const projectsApi = useProjects(Boolean(isMentee))
 
   const user = session?.user
   const email = user?.email || ''
@@ -203,9 +223,16 @@ function Main() {
       <header className="top">
         <div className="brand">{APP_NAME}</div>
         <nav className="steps">
-          {STEPS.map((s, i) => (
+          {STEPS.filter((s) => !s.mentee).map((s, i) => (
             <button key={s.key} className={`step-tab ${s.key === step ? 'on' : ''}`} onClick={() => goTo(s.key)}>
               <span className="num">{i + 1}</span>
+              <span className="lbl">{s.label}</span>
+            </button>
+          ))}
+          <span className="nav-divider">Mentee tools</span>
+          {STEPS.filter((s) => s.mentee).map((s) => (
+            <button key={s.key} className={`step-tab mentee ${s.key === step ? 'on' : ''}`} onClick={() => goTo(s.key)}>
+              {!isMentee && <LockIcon />}
               <span className="lbl">{s.label}</span>
             </button>
           ))}
@@ -219,12 +246,25 @@ function Main() {
       </header>
 
       <main className="content">
-        {loaded && (
+        {loaded && (isMentee || !STEPS[stepIdx]?.mentee) && (
           <div className="eyebrow">
-            Step {stepIdx + 1} of {STEPS.length} · {STEPS[stepIdx]?.label}
+            {STEPS[stepIdx]?.mentee
+              ? `Mentee tool · ${STEPS[stepIdx]?.label}`
+              : `Step ${stepIdx + 1} of ${FREE_COUNT} · ${STEPS[stepIdx]?.label}`}
           </div>
         )}
         {!loaded ? (
+          <div className="center-msg">Loading your boards…</div>
+        ) : STEPS[stepIdx]?.mentee && isMentee === false ? (
+          <Locked
+            title={LOCKED_COPY[step].title}
+            what={LOCKED_COPY[step].what}
+            onUnlocked={() => {
+              setIsMentee(true)
+              setToast('Mentee tools unlocked.')
+            }}
+          />
+        ) : STEPS[stepIdx]?.mentee && isMentee === null ? (
           <div className="center-msg">Loading your boards…</div>
         ) : step === 'taste' ? (
           <BoardStep
@@ -262,11 +302,20 @@ function Main() {
           <CompareStep portfolio={portfolio} style={style} urls={urls} onOpen={setOpen} />
         ) : step === 'gap' ? (
           <GapMapStep portfolio={portfolio} style={style} urls={urls} userId={user!.id} onOpen={setOpen} />
+        ) : step === 'projects' ? (
+          <ProjectsStep
+            api={projectsApi}
+            style={style}
+            urls={urls}
+            onOpen={setOpen}
+            goTaste={() => setStep('taste')}
+            goCut={() => setStep('cut')}
+          />
         ) : (
-          <ReferenceStep style={style} urls={urls} goCut={() => setStep('cut')} />
+          <ReferenceStep style={style} urls={urls} goCut={() => setStep('cut')} projects={projectsApi} />
         )}
 
-        {next && loaded && (
+        {next && loaded && !(STEPS[stepIdx]?.mentee && !isMentee) && step !== 'projects' && (
           <div className="next-row">
             <button className="btn primary" onClick={() => goTo(next.key)}>
               Next: {next.label} →
@@ -375,7 +424,7 @@ function BoardStep(props: {
   )
 }
 
-function Masonry({ items, urls, onOpen }: { items: Painting[]; urls: Record<string, string>; onOpen?: (p: Painting) => void }) {
+export function Masonry({ items, urls, onOpen }: { items: Painting[]; urls: Record<string, string>; onOpen?: (p: Painting) => void }) {
   return (
     <div className="well">
       <div className="masonry">
@@ -626,7 +675,7 @@ function CutStep({
   if (!taste.length)
     return (
       <section>
-        <h1>Choose your Style Inspiration</h1>
+        <h1>Curate your Style Inspiration</h1>
         <p className="intro">Add paintings to your Taste Inspiration board first. Then come back to narrow them down.</p>
         <button className="btn" onClick={goTaste}>
           Go to Taste Inspiration
@@ -640,7 +689,7 @@ function CutStep({
   if (!current || reviewing)
     return (
       <section>
-        <h1>Choose your Style Inspiration</h1>
+        <h1>Curate your Style Inspiration</h1>
         <p className="intro">
           {kept} of {taste.length} paintings made your Style Inspiration board. Tap any painting to switch it between
           kept and skipped.
@@ -674,7 +723,7 @@ function CutStep({
 
   return (
     <section className="cut">
-      <h1>Choose your Style Inspiration</h1>
+      <h1>Curate your Style Inspiration</h1>
       <p className="intro">
         Go through your Taste Inspiration board one painting at a time. Keep only the 10 out of 10s: the paintings
         with just about everything you want in your own work.
@@ -742,7 +791,7 @@ function ArrangeStep({
     return (
       <section>
         <h1>Arrange your Style Inspiration</h1>
-        <p className="intro">Your Style Inspiration board is empty. Choose your 10 out of 10s first.</p>
+        <p className="intro">Your Style Inspiration board is empty. Curate your 10 out of 10s first.</p>
         <button className="btn" onClick={goCut}>
           Go to Style Inspiration
         </button>
@@ -797,7 +846,7 @@ function CompareStep({
       </p>
       {!portfolio.length || !style.length ? (
         <p className="empty">
-          {!style.length ? 'Choose your Style Inspiration first. ' : ''}
+          {!style.length ? 'Curate your Style Inspiration first. ' : ''}
           {!portfolio.length ? 'Add your own paintings in Your Work. ' : ''}
           Then come back here.
         </p>
@@ -812,7 +861,7 @@ function CompareStep({
           <li>Look at the color as a whole. Warmer, cooler, brighter or more muted?</li>
           <li>Zoom in on the edges and brushwork. Where is each board loose, and where is it tight?</li>
         </ul>
-        <p>You’ll write down what you see in the next step, the Gap Map.</p>
+        <p>Bootcamp mentees write down what they see in the Gap Map, the next tool.</p>
       </div>
     </section>
   )
@@ -878,21 +927,26 @@ function GapMapStep({
         <BoardPair portfolio={portfolio} style={style} urls={urls} onOpen={onOpen} short />
       )}
       <Notes userId={userId} />
-      <div className="cta">
-        <h2>Want help closing the gap?</h2>
-        <p>
-          These notes are yours to keep and work from. If you want my eyes on your gap and a plan to close it, that’s
-          what the Alla Prima Bootcamp is for.
-        </p>
-        <a className="btn primary" href={BOOTCAMP_URL} target="_blank" rel="noreferrer">
-          See how the Bootcamp works
-        </a>
-      </div>
     </section>
   )
 }
 
-function ReferenceStep({ style, urls, goCut }: { style: Painting[]; urls: Record<string, string>; goCut: () => void }) {
+function ReferenceStep({
+  style: fullStyle,
+  urls,
+  goCut,
+  projects,
+}: {
+  style: Painting[]
+  urls: Record<string, string>
+  goCut: () => void
+  projects: ProjectsApi
+}) {
+  const [boardId, setBoardId] = useState<string>('style')
+  const style = useMemo(
+    () => (boardId === 'style' ? fullStyle : projectBoard(fullStyle, projects.picks, boardId)),
+    [boardId, fullStyle, projects.picks],
+  )
   const [refs, setRefs] = useState<RefItem[]>([])
   const [order, setOrder] = useState<string[]>(() => style.map((p) => p.id))
   const [reveal, setReveal] = useState(false)
@@ -942,11 +996,11 @@ function ReferenceStep({ style, urls, goCut }: { style: Painting[]; urls: Record
     setOrder((o) => o.filter((x) => x !== id))
   }
 
-  if (!style.length)
+  if (!fullStyle.length)
     return (
       <section>
         <h1>Test a reference against your Style Inspiration</h1>
-        <p className="intro">Choose your Style Inspiration first, then come back to test a reference.</p>
+        <p className="intro">Curate your Style Inspiration first, then come back to test a reference.</p>
         <button className="btn" onClick={goCut}>
           Go to Style Inspiration
         </button>
@@ -972,6 +1026,19 @@ function ReferenceStep({ style, urls, goCut }: { style: Painting[]; urls: Record
         where it fits best, then scroll the board. If you can scroll past it without noticing it, it belongs. Nothing
         here is saved.
       </p>
+      {projects.projects.length > 0 && (
+        <label className="board-select">
+          Test against
+          <select value={boardId} onChange={(e) => setBoardId(e.target.value)}>
+            <option value="style">Style Inspiration</option>
+            {projects.projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                Project: {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="ref-bar">
         <button className="btn primary" onClick={() => fileRef.current?.click()}>
           Add a reference or mockup

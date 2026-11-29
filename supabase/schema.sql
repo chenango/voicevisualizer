@@ -106,3 +106,71 @@ create policy "paintings delete own" on storage.objects
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on public.paintings to authenticated;
 grant select, insert, update, delete on public.profiles to authenticated;
+
+-- ============================================================
+-- 6. Mentee tools (Project Boards, Gap Map, Reference Test)
+-- ============================================================
+
+-- Codes that unlock mentee tools. No one can read this table from the app.
+create table if not exists public.access_codes (
+  code text primary key,
+  active boolean not null default true,
+  note text
+);
+alter table public.access_codes enable row level security;
+
+-- Who has unlocked mentee tools
+create table if not exists public.mentee_access (
+  user_id uuid primary key default auth.uid() references auth.users on delete cascade,
+  code text,
+  unlocked_at timestamptz not null default now()
+);
+alter table public.mentee_access enable row level security;
+drop policy if exists "see own access" on public.mentee_access;
+create policy "see own access" on public.mentee_access for select to authenticated using (user_id = auth.uid());
+grant select on public.mentee_access to authenticated;
+
+create or replace function public.redeem_mentee_code(p_code text)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then return false; end if;
+  if exists (select 1 from public.access_codes where lower(code) = lower(trim(p_code)) and active) then
+    insert into public.mentee_access (user_id, code) values (auth.uid(), trim(p_code))
+    on conflict (user_id) do nothing;
+    return true;
+  end if;
+  return false;
+end $$;
+grant execute on function public.redeem_mentee_code(text) to authenticated;
+
+create or replace function public.is_mentee()
+returns boolean language sql security definer set search_path = public stable as $$
+  select exists (select 1 from public.mentee_access where user_id = auth.uid())
+$$;
+grant execute on function public.is_mentee() to authenticated;
+
+-- Project boards
+create table if not exists public.projects (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  name text not null,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.project_picks (
+  project_id uuid not null references public.projects on delete cascade,
+  painting_id uuid not null references public.paintings on delete cascade,
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  status text not null check (status in ('keep', 'skip')),
+  created_at timestamptz not null default now(),
+  primary key (project_id, painting_id)
+);
+alter table public.projects enable row level security;
+alter table public.project_picks enable row level security;
+drop policy if exists "own projects" on public.projects;
+create policy "own projects" on public.projects for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid() and public.is_mentee());
+drop policy if exists "own picks" on public.project_picks;
+create policy "own picks" on public.project_picks for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid() and public.is_mentee());
+grant select, insert, update, delete on public.projects to authenticated;
+grant select, insert, update, delete on public.project_picks to authenticated;
