@@ -101,3 +101,8 @@ create policy "paintings delete own" on storage.objects
   using (bucket_id = 'paintings' and public.can_read_painting_file(name)
          and exists (select 1 from public.paintings p
                      where (p.path = name or p.thumb_path = name) and p.user_id = auth.uid()));
+
+-- 5. Let signed-in users reach the tables through the API
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.paintings to authenticated;
+grant select, insert, update, delete on public.profiles to authenticated;

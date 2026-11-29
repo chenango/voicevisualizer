@@ -56,10 +56,12 @@ function Main() {
   const loadPaintings = useCallback(async () => {
     const { data, error } = await supabase.from('paintings').select('*').order('created_at')
     if (error) {
-      setToast('Couldn’t load your boards. Try refreshing.')
+      console.error('Load boards failed', error)
+      setToast(`Couldn’t load your boards: ${error.message}`)
+      setLoaded(true)
       return
     }
-    setPaintings(data as Painting[])
+    setPaintings((data as Painting[]) || [])
     setLoaded(true)
   }, [])
 
@@ -91,7 +93,7 @@ function Main() {
 
   useEffect(() => {
     if (!toast) return
-    const t = setTimeout(() => setToast(''), 4500)
+    const t = setTimeout(() => setToast(''), 9000)
     return () => clearTimeout(t)
   }, [toast])
 
@@ -200,7 +202,7 @@ function Main() {
             onLink={addLink}
             onOpen={setOpen}
             busy={busy}
-            emptyHint="Your taste board is empty. Add your first painting above."
+            emptyHint="Start here: add a painting you wish you’d made. Upload it, drag it in, or paste a link to an Instagram post or an artist’s website."
           />
         ) : step === 'portfolio' ? (
           <BoardStep
