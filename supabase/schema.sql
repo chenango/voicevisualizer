@@ -40,7 +40,7 @@ create policy "own paintings" on public.paintings
   for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
--- Create a profile automatically for each new user (including guest users)
+-- Create a profile automatically for each new user 
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -68,20 +68,7 @@ returns json language sql security definer set search_path = public stable as $$
 $$;
 grant execute on function public.get_shared_boards(uuid) to anon, authenticated;
 
--- 4. Move a guest's images onto their real account when they sign in
---    with an email that already has an account
-create or replace function public.claim_guest_paintings(guest_id uuid)
-returns void language plpgsql security definer set search_path = public as $$
-begin
-  if auth.uid() is null then return; end if;
-  if not exists (select 1 from auth.users u where u.id = guest_id and u.is_anonymous) then
-    return;
-  end if;
-  update public.paintings set user_id = auth.uid() where user_id = guest_id;
-end $$;
-grant execute on function public.claim_guest_paintings(uuid) to authenticated;
-
--- 5. Private image storage
+-- 4. Private image storage
 insert into storage.buckets (id, name, public)
 values ('paintings', 'paintings', false)
 on conflict (id) do nothing;

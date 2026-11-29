@@ -15,11 +15,7 @@ const STEPS = [
 ] as const
 type StepKey = (typeof STEPS)[number]['key']
 
-const LS = {
-  step: 'sb_step',
-  savedEmail: 'sb_saved_email',
-  claimFrom: 'sb_claim_from',
-}
+const LS = { step: 'sb_step' }
 
 export default function App() {
   const shareMatch = location.pathname.match(/^\/s\/([0-9a-f-]{36})\/?$/i)
@@ -34,7 +30,6 @@ export default function App() {
 
 function Main() {
   const [session, setSession] = useState<Session | null>(null)
-  const [authError, setAuthError] = useState('')
   const [paintings, setPaintings] = useState<Painting[]>([])
   const [urls, setUrls] = useState<Record<string, string>>({})
   const [loaded, setLoaded] = useState(false)
@@ -42,55 +37,21 @@ function Main() {
   const [busy, setBusy] = useState<{ done: number; total: number } | null>(null)
   const [toast, setToast] = useState('')
   const [open, setOpen] = useState<Painting | null>(null)
-  const [gate, setGate] = useState<null | { reason: 'nudge' | 'required' | 'signin'; then?: StepKey }>(null)
-  const [nudged, setNudged] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
-  const [savedEmail, setSavedEmail] = useState(() => localStorage.getItem(LS.savedEmail) || '')
+  const [checked, setChecked] = useState(false)
 
   const user = session?.user
-  const isGuest = Boolean(user?.is_anonymous) && !savedEmail
-  const email = user?.email || (user as any)?.new_email || savedEmail
+  const email = user?.email || ''
 
   // ---- auth bootstrap
   useEffect(() => {
-    let cancelled = false
-    supabase.auth.getSession().then(async ({ data }) => {
-      if (cancelled) return
-      if (data.session) setSession(data.session)
-      else {
-        const { data: d, error } = await supabase.auth.signInAnonymously()
-        if (error) setAuthError(error.message)
-        else setSession(d.session)
-      }
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session)
+      setChecked(true)
     })
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
-      setSession(s)
-    })
-    return () => {
-      cancelled = true
-      sub.subscription.unsubscribe()
-    }
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
+    return () => sub.subscription.unsubscribe()
   }, [])
-
-  // ---- after signing in to an existing account, bring over guest images
-  useEffect(() => {
-    const from = localStorage.getItem(LS.claimFrom)
-    if (!user || user.is_anonymous || !from || from === user.id) return
-    localStorage.removeItem(LS.claimFrom)
-    supabase.rpc('claim_guest_paintings', { guest_id: from }).then(() => loadPaintings())
-    if (user.email) {
-      localStorage.setItem(LS.savedEmail, user.email)
-      setSavedEmail(user.email)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, user?.is_anonymous])
-
-  useEffect(() => {
-    if (user && !user.is_anonymous && user.email && !savedEmail) {
-      localStorage.setItem(LS.savedEmail, user.email)
-      setSavedEmail(user.email)
-    }
-  }, [user, savedEmail])
 
   const loadPaintings = useCallback(async () => {
     const { data, error } = await supabase.from('paintings').select('*').order('created_at')
@@ -130,14 +91,6 @@ function Main() {
     () => taste.filter((p) => p.style_status === 'keep').sort((a, b) => (a.style_order ?? 0) - (b.style_order ?? 0)),
     [taste],
   )
-
-  // Nudge to save after the third taste image
-  useEffect(() => {
-    if (isGuest && !nudged && taste.length >= 3 && !busy) {
-      setNudged(true)
-      setGate({ reason: 'nudge' })
-    }
-  }, [taste.length, isGuest, nudged, busy])
 
   // ---- adding images
   const addFiles = useCallback(
@@ -195,20 +148,13 @@ function Main() {
     await supabase.from('paintings').delete().eq('id', p.id)
   }, [])
 
-  const goTo = (s: StepKey) => {
-    const idx = STEPS.findIndex((x) => x.key === s)
-    if (idx > 0 && isGuest) {
-      setGate({ reason: 'required', then: s })
-      return
-    }
-    setStep(s)
-  }
+  const goTo = (s: StepKey) => setStep(s)
 
   const stepIdx = STEPS.findIndex((s) => s.key === step)
   const next = STEPS[stepIdx + 1]
 
-  if (authError)
-    return <div className="center-msg">Something went wrong starting up: {authError}. Try refreshing the page.</div>
+  if (!checked) return <div className="center-msg">Loading…</div>
+  if (!session) return <SignIn />
 
   return (
     <div className="app">
@@ -223,16 +169,10 @@ function Main() {
           ))}
         </nav>
         <div className="top-actions">
-          <button className="btn ghost sm" onClick={() => (isGuest ? setGate({ reason: 'required' }) : setShareOpen(true))}>
+          <button className="btn ghost sm" onClick={() => setShareOpen(true)}>
             Share
           </button>
-          {isGuest ? (
-            <button className="btn ghost sm" onClick={() => setGate({ reason: 'signin' })}>
-              Sign in
-            </button>
-          ) : (
-            <AccountMenu email={email} />
-          )}
+          <AccountMenu email={email} />
         </div>
       </header>
 
@@ -305,21 +245,6 @@ function Main() {
         />
       )}
 
-      {gate && (
-        <EmailGate
-          reason={gate.reason}
-          userId={user?.id}
-          onClose={() => setGate(null)}
-          onSaved={(e) => {
-            localStorage.setItem(LS.savedEmail, e)
-            setSavedEmail(e)
-            const then = gate.then
-            setGate(null)
-            if (then) setStep(then)
-          }}
-        />
-      )}
-
       {shareOpen && user && <ShareModal userId={user.id} onClose={() => setShareOpen(false)} />}
     </div>
   )
@@ -339,7 +264,6 @@ function AccountMenu({ email }: { email: string }) {
             className="btn ghost sm"
             onClick={async () => {
               await supabase.auth.signOut()
-              localStorage.removeItem(LS.savedEmail)
               location.reload()
             }}
           >
@@ -978,127 +902,117 @@ function DetailModal({
   )
 }
 
-function EmailGate({
-  reason,
-  userId,
-  onClose,
-  onSaved,
-}: {
-  reason: 'nudge' | 'required' | 'signin'
-  userId?: string
-  onClose: () => void
-  onSaved: (email: string) => void
-}) {
+function SignIn() {
   const [email, setEmail] = useState('')
-  const [state, setState] = useState<'idle' | 'sending' | 'sent-confirm' | 'sent-signin'>('idle')
+  const [code, setCode] = useState('')
+  const [stage, setStage] = useState<'email' | 'code'>('email')
+  const [sending, setSending] = useState(false)
   const [err, setErr] = useState('')
-  const redirect = location.origin
+  const [resent, setResent] = useState(false)
 
-  const sendSignIn = async (e: string) => {
-    if (userId) localStorage.setItem(LS.claimFrom, userId)
-    const { error } = await supabase.auth.signInWithOtp({ email: e, options: { emailRedirectTo: redirect } })
-    if (error) throw error
-    setState('sent-signin')
-  }
-
-  const submit = async (ev: React.FormEvent) => {
-    ev.preventDefault()
+  const send = async (ev?: React.FormEvent) => {
+    ev?.preventDefault()
     const e = email.trim().toLowerCase()
-    if (!/^\S+@\S+\.\S+$/.test(e)) {
-      setErr('That email doesn’t look right.')
-      return
-    }
+    if (!/^\S+@\S+\.\S+$/.test(e)) return setErr('That email doesn’t look right.')
     setErr('')
-    setState('sending')
-    try {
-      if (reason === 'signin') {
-        await sendSignIn(e)
-        return
-      }
-      const { error } = await supabase.auth.updateUser({ email: e }, { emailRedirectTo: redirect })
-      if (error) {
-        if ((error as any).code === 'email_exists' || /already/i.test(error.message)) {
-          await sendSignIn(e)
-          return
-        }
-        throw error
-      }
-      setState('sent-confirm')
-      onSavedRef.current = () => onSaved(e)
-    } catch (x: any) {
-      setState('idle')
-      setErr(x?.message || 'Something went wrong. Try again.')
-    }
+    setSending(true)
+    const { error } = await supabase.auth.signInWithOtp({ email: e, options: { shouldCreateUser: true } })
+    setSending(false)
+    if (error) return setErr(error.message)
+    setEmail(e)
+    setStage('code')
   }
-  const onSavedRef = useRef<() => void>()
 
-  if (state === 'sent-confirm')
-    return (
-      <Modal onClose={() => onSavedRef.current?.()}>
-        <h2>Your boards are saved</h2>
-        <p>
-          We sent a link to <strong>{email}</strong>. Click it to confirm your email. Use that same email any time to
-          open your boards on another device.
-        </p>
-        <button className="btn primary" onClick={() => onSavedRef.current?.()}>
-          Keep going
-        </button>
-      </Modal>
-    )
-  if (state === 'sent-signin')
-    return (
-      <Modal onClose={onClose}>
-        <h2>Check your email</h2>
-        <p>
-          We sent a sign-in link to <strong>{email}</strong>. Open it on this device to see your boards
-          {reason === 'signin' ? '' : ', including what you just added'}.
-        </p>
-        <button className="btn" onClick={onClose}>
-          OK
-        </button>
-      </Modal>
-    )
+  const verify = async (ev: React.FormEvent) => {
+    ev.preventDefault()
+    const t = code.replace(/\s/g, '')
+    if (t.length < 6) return setErr('Enter the code from your email.')
+    setErr('')
+    setSending(true)
+    const { error } = await supabase.auth.verifyOtp({ email, token: t, type: 'email' })
+    setSending(false)
+    if (error) setErr('That code didn’t work. Check it, or send a new one.')
+  }
 
   return (
-    <Modal onClose={onClose}>
-      {reason === 'signin' ? (
-        <>
-          <h2>Open your boards</h2>
-          <p>Enter the email you saved your boards with. We’ll send you a link, no password needed.</p>
-        </>
-      ) : (
-        <>
-          <h2>Save your boards</h2>
-          <p>
-            Enter your email so your boards don’t get lost, and so you can open them on your phone or computer.
-            No password needed.
-          </p>
-        </>
-      )}
-      <form onSubmit={submit} className="gate-form">
-        <input
-          type="email"
-          autoFocus
-          autoComplete="email"
-          placeholder="you@example.com"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-        <button className="btn primary" disabled={state === 'sending'}>
-          {state === 'sending' ? 'Sending…' : reason === 'signin' ? 'Send link' : 'Save my boards'}
-        </button>
-      </form>
-      {err && <p className="err">{err}</p>}
-      {reason === 'nudge' && (
-        <button className="link" onClick={onClose}>
-          Not now
-        </button>
-      )}
-      <p className="fine">
-        You’ll also get emails from Chelsea Lang about painting. Unsubscribe any time. Images you add are private to you
-        unless you share them, and are for your own reference.
-      </p>
-    </Modal>
+    <div className="signin">
+      <div className="signin-card">
+        <div className="brand">{APP_NAME}</div>
+        {stage === 'email' ? (
+          <>
+            <h1>Find the style you’re aiming for</h1>
+            <p className="intro">
+              Gather the paintings you wish you’d made, narrow them to your style board, and put your own work beside
+              them.
+            </p>
+            <p>
+              Your boards save to your email, so you can open them on your phone or your computer. No password. We’ll
+              send you a code to sign in.
+            </p>
+            <form onSubmit={send} className="gate-form">
+              <input
+                type="email"
+                autoFocus
+                autoComplete="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <button className="btn primary" disabled={sending}>
+                {sending ? 'Sending…' : 'Send my code'}
+              </button>
+            </form>
+          </>
+        ) : (
+          <>
+            <h1>Check your email</h1>
+            <p>
+              We sent a sign-in code to <strong>{email}</strong>. Enter it here.
+            </p>
+            <form onSubmit={verify} className="gate-form">
+              <input
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                placeholder="Code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                className="code-input"
+              />
+              <button className="btn primary" disabled={sending}>
+                {sending ? 'Checking…' : 'Open my boards'}
+              </button>
+            </form>
+            <div className="signin-minor">
+              <button
+                className="link"
+                onClick={async () => {
+                  await send()
+                  setResent(true)
+                }}
+              >
+                {resent ? 'Sent again' : 'Send a new code'}
+              </button>
+              <button
+                className="link"
+                onClick={() => {
+                  setStage('email')
+                  setCode('')
+                  setErr('')
+                }}
+              >
+                Use a different email
+              </button>
+            </div>
+          </>
+        )}
+        {err && <p className="err">{err}</p>}
+        <p className="fine">
+          You’ll also get emails from Chelsea Lang about painting. Unsubscribe any time. Images you add are private to
+          you unless you share them, and are for your own reference.
+        </p>
+      </div>
+    </div>
   )
 }
 

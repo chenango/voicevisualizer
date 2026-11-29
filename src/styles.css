@@ -168,3 +168,12 @@ h2 { font-family: var(--serif); font-weight: 600; font-size: 1.6rem; line-height
 /* ---------- status ---------- */
 .progress, .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 1.4rem; z-index: 60; background: var(--ink); color: #fff; padding: .65rem 1.2rem; border-radius: 999px; font-size: .9rem; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
 .toast { bottom: 4.5rem; background: #5a3e2a; }
+
+/* ---------- sign in ---------- */
+.signin { min-height: 100vh; display: grid; place-items: center; padding: 1.5rem; }
+.signin-card { width: min(520px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 2.2rem; box-shadow: 0 20px 60px rgba(60,40,20,.08); }
+.signin-card .brand { margin-bottom: 1.2rem; color: var(--umber); }
+.signin-card p { margin: 0 0 1rem; }
+.signin-minor { display: flex; gap: 1.2rem; flex-wrap: wrap; }
+.code-input { letter-spacing: .3em; font-size: 1.15rem; text-align: center; }
+@media (max-width: 760px) { .signin-card { padding: 1.5rem; } }
