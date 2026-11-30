@@ -255,3 +255,14 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .step-tab .lock { color: var(--muted); margin-left: -.1rem; }
 .signin-card .brand { margin-bottom: .2rem; }
 .tagline { font-size: .9rem; color: var(--muted); margin-bottom: 1.3rem; }
+
+/* ---------- gap map board pair ---------- */
+.pair { margin-bottom: 1rem; }
+.size-control { display: inline-flex; align-items: center; gap: .5rem; font-size: .8rem; color: var(--muted); margin-bottom: .6rem; }
+.size-control input { width: 160px; accent-color: var(--ink); }
+.col-count { font-family: var(--sans); font-weight: 500; font-size: .8rem; color: var(--muted); margin-left: .3rem; }
+.well.scroll.tall { height: calc(100vh - 220px); min-height: 360px; max-height: none; padding: 10px; }
+.masonry.dense { columns: auto; column-gap: 6px; }
+.masonry.dense .tile { margin-bottom: 6px; border-radius: 2px; }
+.masonry.dense .tile img, .masonry.dense .tile .ph { border-radius: 2px; }
+@media (max-width: 760px) { .well.scroll.tall { height: 55vh; min-height: 280px; } }

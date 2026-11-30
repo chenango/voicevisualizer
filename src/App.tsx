@@ -831,33 +831,50 @@ function BoardPair({
   style,
   urls,
   onOpen,
-  short,
 }: {
   portfolio: Painting[]
   style: Painting[]
   urls: Record<string, string>
   onOpen: (p: Painting) => void
-  short?: boolean
 }) {
+  // thumbnail width in px; smaller = more of each board visible at once
+  const [size, setSize] = useState<number>(() => {
+    const v = Number(localStorage.getItem('sb_pair_size'))
+    return v >= 60 && v <= 260 ? v : 100
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('sb_pair_size', String(size))
+    } catch {}
+  }, [size])
   return (
-    <div className="compare-cols">
-      {[
-        { label: 'Your Work', items: portfolio },
-        { label: 'Style Inspiration, in your order', items: style },
-      ].map((col) => (
-        <div key={col.label}>
-          <div className="col-label">{col.label}</div>
-          <div className={`well scroll ${short ? 'short' : ''}`}>
-            <div className="masonry two">
-              {col.items.map((p) => (
-                <button key={p.id} className="tile" onClick={() => onOpen(p)}>
-                  <Thumb p={p} urls={urls} />
-                </button>
-              ))}
+    <div className="pair">
+      <label className="size-control">
+        <span>Smaller</span>
+        <input type="range" min={60} max={260} step={10} value={size} onChange={(e) => setSize(Number(e.target.value))} />
+        <span>Bigger</span>
+      </label>
+      <div className="compare-cols">
+        {[
+          { label: 'Your Work', items: portfolio },
+          { label: 'Style Inspiration, in your order', items: style },
+        ].map((col) => (
+          <div key={col.label}>
+            <div className="col-label">
+              {col.label} <span className="col-count">{col.items.length}</span>
+            </div>
+            <div className="well scroll tall">
+              <div className="masonry dense" style={{ columnWidth: `${size}px` }}>
+                {col.items.map((p) => (
+                  <button key={p.id} className="tile" onClick={() => onOpen(p)}>
+                    <Thumb p={p} urls={urls} />
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   )
 }
@@ -883,7 +900,7 @@ function GapMapStep({
         triangle at a time. Be specific: “my darks are lighter than theirs” helps more than “mine look worse.”
       </p>
       {portfolio.length > 0 && style.length > 0 ? (
-        <BoardPair portfolio={portfolio} style={style} urls={urls} onOpen={onOpen} short />
+        <BoardPair portfolio={portfolio} style={style} urls={urls} onOpen={onOpen} />
       ) : (
         <p className="notice">
           {!style.length ? 'Curate your Style Inspiration first. ' : ''}
