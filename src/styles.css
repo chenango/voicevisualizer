@@ -275,3 +275,16 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .bm-install p { margin: .6rem 0 0; }
 .bm-button { display: inline-block; background: var(--ink); color: #fff !important; text-decoration: none; font-weight: 600; font-size: .88rem; padding: .35rem .8rem; border-radius: 8px; cursor: grab; }
 @media (hover: none) { .bm-install { display: none; } }
+
+/* ---------- duplicates ---------- */
+.count-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1.4rem 0 .6rem; }
+.count-row .count { margin: 0; }
+.dup-group { margin-bottom: 1.4rem; display: grid; gap: .5rem; justify-items: start; }
+.dup-row { display: flex; gap: 10px; flex-wrap: wrap; width: 100%; }
+.dup-item { position: relative; padding: 0; border: 3px solid transparent; border-radius: 6px; background: none; cursor: pointer; }
+.dup-item img { height: 180px; width: auto; display: block; border-radius: 3px; }
+.dup-item.keep { border-color: #fff; }
+.dup-item.extra img { opacity: .45; }
+.dup-badge { position: absolute; top: 6px; left: 6px; font-size: .72rem; font-weight: 600; padding: .1rem .5rem; border-radius: 4px; background: rgba(255,255,255,.95); color: var(--ink); }
+.dup-item.keep .dup-badge { background: var(--ink); color: #fff; }
+.dup-size { position: absolute; bottom: 6px; right: 6px; font-size: .7rem; padding: .05rem .4rem; border-radius: 4px; background: rgba(0,0,0,.6); color: #fff; }

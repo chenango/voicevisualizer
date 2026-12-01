@@ -23,6 +23,7 @@ export type Painting = {
   artist: string | null
   style_status: 'keep' | 'skip' | null
   style_order: number | null
+  phash?: string | null
   created_at: string
 }
 
@@ -88,9 +89,92 @@ function resize(src: ImageBitmap | HTMLImageElement, maxEdge: number, quality: n
   )
 }
 
-export async function addPainting(userId: string, board: Board, file: Blob, sourceUrl?: string | null) {
+// ---------- duplicate detection ----------
+// A "difference hash": the picture shrunk to 9x8 grey pixels, one bit per left/right brightness step.
+// Copies of the same painting at different sizes give nearly the same 64 bits. We also hash the
+// centre 84% of the picture, so a copy with a slightly cropped edge still matches.
+
+function dhash(src: CanvasImageSource, sw: number, sh: number, inset = 0): string {
+  const c = document.createElement('canvas')
+  c.width = 9
+  c.height = 8
+  const ctx = c.getContext('2d', { willReadFrequently: true })!
+  const dx = sw * inset
+  const dy = sh * inset
+  ctx.drawImage(src, dx, dy, sw - 2 * dx, sh - 2 * dy, 0, 0, 9, 8)
+  const d = ctx.getImageData(0, 0, 9, 8).data
+  const g = (x: number, y: number) => {
+    const i = (y * 9 + x) * 4
+    return d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114
+  }
+  let hex = ''
+  for (let y = 0; y < 8; y++) {
+    let byte = 0
+    for (let x = 0; x < 8; x++) byte = (byte << 1) | (g(x, y) > g(x + 1, y) ? 1 : 0)
+    hex += byte.toString(16).padStart(2, '0')
+  }
+  return hex
+}
+
+export function imageHash(src: CanvasImageSource, w: number, h: number) {
+  return dhash(src, w, h, 0) + ':' + dhash(src, w, h, 0.08)
+}
+
+function hamming(a: string, b: string) {
+  let n = 0
+  for (let i = 0; i < 16; i += 2) {
+    let x = parseInt(a.slice(i, i + 2), 16) ^ parseInt(b.slice(i, i + 2), 16)
+    while (x) {
+      n += x & 1
+      x >>= 1
+    }
+  }
+  return n
+}
+
+export function hashDistance(h1: string, h2: string) {
+  const [f1, c1] = h1.split(':')
+  const [f2, c2] = h2.split(':')
+  return Math.min(hamming(f1, f2), hamming(c1, c2), hamming(f1, c2), hamming(c1, f2))
+}
+
+export const SAME_IMAGE = 6 // skipped automatically on import
+export const LOOKS_ALIKE = 12 // shown in Find duplicates for the painter to decide
+
+// Shared during one batch of imports so parallel uploads don't both add the same picture
+export type HashIndex = { id: string | null; board: Board; hash: string; area: number }[]
+
+export type AddResult =
+  | { kind: 'added'; painting: Painting }
+  | { kind: 'replaced'; painting: Painting }
+  | { kind: 'duplicate' }
+
+export async function addPainting(
+  userId: string,
+  board: Board,
+  file: Blob,
+  sourceUrl?: string | null,
+  index?: HashIndex,
+): Promise<AddResult> {
   const bmp = await toBitmap(file)
+  const hash = imageHash(bmp, bmp.width, bmp.height)
   const full = await resize(bmp, 1600, 0.82)
+  const area = full.w * full.h
+
+  let replaceId: string | null = null
+  if (index) {
+    // check and claim in one step (no await in between), so parallel imports can't both add it
+    const match = index.find((e) => e.board === board && hashDistance(e.hash, hash) <= SAME_IMAGE)
+    if (match) {
+      if (!match.id || area < match.area * 1.3) return { kind: 'duplicate' }
+      replaceId = match.id // this copy is noticeably sharper: swap it in
+      match.area = area
+      match.hash = hash
+    } else {
+      index.push({ id: null, board, hash, area })
+    }
+  }
+
   const thumb = await resize(bmp, 640, 0.8)
   const id = crypto.randomUUID()
   const path = `${userId}/${id}.jpg`
@@ -99,13 +183,36 @@ export async function addPainting(userId: string, board: Board, file: Blob, sour
   if (up1.error) throw up1.error
   const up2 = await supabase.storage.from(BUCKET).upload(thumb_path, thumb.blob, { contentType: 'image/jpeg' })
   if (up2.error) throw up2.error
-  const { data, error } = await supabase
-    .from('paintings')
-    .insert({ id, user_id: userId, board, path, thumb_path, width: full.w, height: full.h, source_url: sourceUrl || null })
-    .select()
-    .single()
+
+  if (replaceId) {
+    const { data: old } = await supabase.from('paintings').select('*').eq('id', replaceId).single()
+    const patch: Partial<Painting> = { path, thumb_path, width: full.w, height: full.h, phash: hash }
+    if (!old?.source_url && sourceUrl) patch.source_url = sourceUrl
+    const { data, error } = await supabase.from('paintings').update(patch).eq('id', replaceId).select().single()
+    if (error) throw error
+    if (old) await supabase.storage.from(BUCKET).remove([old.path, old.thumb_path])
+    return { kind: 'replaced', painting: data as Painting }
+  }
+
+  const row = { id, user_id: userId, board, path, thumb_path, width: full.w, height: full.h, source_url: sourceUrl || null }
+  let { data, error } = await supabase.from('paintings').insert({ ...row, phash: hash }).select().single()
+  if (error && /phash/i.test(error.message)) {
+    // database not updated for fingerprints yet: save without one
+    ;({ data, error } = await supabase.from('paintings').insert(row).select().single())
+  }
   if (error) throw error
-  return data as Painting
+  if (index) {
+    const mine = index.find((e) => e.id === null && e.hash === hash && e.board === board)
+    if (mine) mine.id = id
+  }
+  return { kind: 'added', painting: data as Painting }
+}
+
+// Fingerprint an image that's already saved (for paintings added before fingerprints existed)
+export async function hashFromUrl(url: string) {
+  const r = await fetch(url)
+  const bmp = await toBitmap(await r.blob())
+  return imageHash(bmp, bmp.width, bmp.height)
 }
 
 export async function fetchImageByLink(link: string): Promise<Blob> {

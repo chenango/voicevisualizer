@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
   APP_NAME, TAGLINE, CATEGORIES, GAP_SIDES, configured, supabase, signUrls, addPainting, fetchImageByLink,
-  isInstagram, looksLikeUrl, hostOf, BUCKET, isPinterestBoard, fetchPinterestBoard, parsePinsPayload,
+  isInstagram, looksLikeUrl, hostOf, BUCKET, isPinterestBoard, fetchPinterestBoard, parsePinsPayload, 
+  type AddResult, type HashIndex,
   type Board, type Painting, type BoardPin,
 } from './lib'
 import { ArrangeGrid, RefGrid, type RefItem } from './Arrange'
 import { bookmarkletHref } from './bookmarklet'
+import { DuplicatesModal } from './Duplicates'
 import { useMentee, useProjects, Locked, LockIcon, ProjectsStep, projectBoard, type ProjectsApi } from './Mentee'
 
 const STEPS = [
@@ -64,6 +66,7 @@ function Main() {
   const [shareOpen, setShareOpen] = useState(false)
   const [checked, setChecked] = useState(false)
   const [picker, setPicker] = useState<{ board: Board; link: string; pins?: BoardPin[]; name?: string } | null>(null)
+  const [dupBoard, setDupBoard] = useState<Board | null>(null)
   const [awaitingImport, setAwaitingImport] = useState(() => location.pathname === '/import')
   const [isMentee, setIsMentee] = useMentee(session?.user?.id)
   const projectsApi = useProjects(Boolean(isMentee))
@@ -133,6 +136,39 @@ function Main() {
   )
 
   // ---- adding images
+  const paintingsRef = useRef<Painting[]>([])
+  useEffect(() => {
+    paintingsRef.current = paintings
+  }, [paintings])
+
+  const makeIndex = (): HashIndex =>
+    paintingsRef.current
+      .filter((p) => p.phash)
+      .map((p) => ({ id: p.id, board: p.board, hash: p.phash!, area: (p.width || 0) * (p.height || 0) }))
+
+  const applyResult = (r: AddResult) => {
+    if (r.kind === 'added') setPaintings((ps) => [...ps, r.painting])
+    if (r.kind === 'replaced') {
+      setPaintings((ps) => ps.map((p) => (p.id === r.painting.id ? r.painting : p)))
+      setUrls((u) => {
+        const n = { ...u }
+        delete n[r.painting.path]
+        delete n[r.painting.thumb_path]
+        return n
+      })
+    }
+  }
+
+  const summary = (total: number, failed: number, dups: number, sharper: number, verb: string) => {
+    const parts: string[] = []
+    const ok = total - failed - dups
+    if (ok > 0 || (!failed && !dups)) parts.push(`${verb} ${ok} painting${ok === 1 ? '' : 's'}.`)
+    if (sharper) parts.push(`${sharper} swapped in for a lower-quality copy you already had.`)
+    if (dups) parts.push(`Skipped ${dups} you already had.`)
+    if (failed) parts.push(`${failed} didn’t come through. Try again.`)
+    return parts.join(' ')
+  }
+
   const addFiles = useCallback(
     async (board: Board, files: Blob[], source?: string | null) => {
       if (!user) return
@@ -142,11 +178,16 @@ function Main() {
         return
       }
       setBusy({ done: 0, total: imgs.length })
+      const index = makeIndex()
       let failed = 0
+      let dups = 0
+      let sharper = 0
       for (let i = 0; i < imgs.length; i++) {
         try {
-          const p = await addPainting(user.id, board, imgs[i], source)
-          setPaintings((ps) => [...ps, p])
+          const r = await addPainting(user.id, board, imgs[i], source, index)
+          if (r.kind === 'duplicate') dups++
+          if (r.kind === 'replaced') sharper++
+          applyResult(r)
         } catch (e) {
           console.error(e)
           failed++
@@ -154,7 +195,7 @@ function Main() {
         setBusy({ done: i + 1, total: imgs.length })
       }
       setBusy(null)
-      if (failed) setToast(`${failed} image${failed > 1 ? 's' : ''} didn’t upload. Try again.`)
+      if (failed || dups || sharper || imgs.length > 1) setToast(summary(imgs.length, failed, dups, sharper, 'Added'))
     },
     [user],
   )
@@ -180,7 +221,10 @@ function Main() {
       if (!user || !pins.length) return
       let done = 0
       let failed = 0
+      let dups = 0
+      let sharper = 0
       setBusy({ done: 0, total: pins.length })
+      const index = makeIndex()
       const queue = [...pins]
       const worker = async () => {
         for (;;) {
@@ -188,8 +232,10 @@ function Main() {
           if (!pin) return
           try {
             const blob = await fetchImageByLink(pin.image)
-            const p = await addPainting(user.id, board, blob, pin.pinUrl)
-            setPaintings((ps) => [...ps, p])
+            const r = await addPainting(user.id, board, blob, pin.pinUrl, index)
+            if (r.kind === 'duplicate') dups++
+            if (r.kind === 'replaced') sharper++
+            applyResult(r)
           } catch (e) {
             console.error(e)
             failed++
@@ -200,11 +246,7 @@ function Main() {
       }
       await Promise.all([worker(), worker(), worker(), worker()])
       setBusy(null)
-      setToast(
-        failed
-          ? `Imported ${pins.length - failed} of ${pins.length}. ${failed} didn’t come through.`
-          : `Imported ${pins.length} painting${pins.length === 1 ? '' : 's'}.`,
-      )
+      setToast(summary(pins.length, failed, dups, sharper, 'Imported'))
     },
     [user],
   )
@@ -326,6 +368,7 @@ function Main() {
             onFiles={addFiles}
             onLink={addLink}
             onPinterest={(link) => setPicker({ board: 'taste', link })}
+            onFindDuplicates={() => setDupBoard('taste')}
             onOpen={setOpen}
             busy={busy}
             emptyHint="Start here: add a painting you wish you’d made. Upload it, drag it in, or paste a link to an Instagram post or an artist’s website."
@@ -340,6 +383,7 @@ function Main() {
             onFiles={addFiles}
             onLink={addLink}
             onPinterest={(link) => setPicker({ board: 'portfolio', link })}
+            onFindDuplicates={() => setDupBoard('portfolio')}
             onOpen={setOpen}
             busy={busy}
             emptyHint="No paintings yet. Add a few of yours above."
@@ -420,6 +464,16 @@ function Main() {
         />
       )}
 
+      {dupBoard && (
+        <DuplicatesModal
+          items={paintings.filter((p) => p.board === dupBoard)}
+          urls={urls}
+          onClose={() => setDupBoard(null)}
+          onUpdate={updatePainting}
+          onDelete={deletePainting}
+        />
+      )}
+
       {shareOpen && user && <ShareModal userId={user.id} onClose={() => setShareOpen(false)} />}
     </div>
   )
@@ -463,6 +517,7 @@ function BoardStep(props: {
   onFiles: (b: Board, f: Blob[], src?: string | null) => Promise<void>
   onLink: (b: Board, link: string) => Promise<true | string>
   onPinterest: (link: string) => void
+  onFindDuplicates: () => void
   onOpen: (p: Painting) => void
   busy: unknown
   emptyHint: string
@@ -473,8 +528,15 @@ function BoardStep(props: {
       <h1>{props.title}</h1>
       <p className="intro">{props.intro}</p>
       <AddPanel board={board} onFiles={onFiles} onLink={onLink} onPinterest={props.onPinterest} />
-      <div className="count">
-        {items.length} painting{items.length === 1 ? '' : 's'}
+      <div className="count-row">
+        <div className="count">
+          {items.length} painting{items.length === 1 ? '' : 's'}
+        </div>
+        {items.length > 1 && (
+          <button className="btn sm" onClick={props.onFindDuplicates}>
+            Find duplicates
+          </button>
+        )}
       </div>
       {items.length === 0 ? (
         <p className="empty">{props.emptyHint}</p>

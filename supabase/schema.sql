@@ -174,3 +174,6 @@ create policy "own picks" on public.project_picks for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid() and public.is_mentee());
 grant select, insert, update, delete on public.projects to authenticated;
 grant select, insert, update, delete on public.project_picks to authenticated;
+
+-- 7. Duplicate detection: a visual fingerprint for each painting
+alter table public.paintings add column if not exists phash text;
