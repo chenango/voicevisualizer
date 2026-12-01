@@ -40,10 +40,26 @@ img { display: block; }
 .acct { position: relative; }
 .acct-menu { position: absolute; right: 0; top: 110%; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem; min-width: 220px; box-shadow: 0 8px 30px rgba(0,0,0,.08); display: grid; gap: .5rem; }
 .acct-email { font-size: .85rem; color: var(--muted); word-break: break-all; }
-@media (max-width: 1100px) {
-  .top { flex-wrap: wrap; padding: .6rem .9rem; }
+/* menu: never squish, never clip; shorten labels as the window narrows */
+.steps { justify-content: flex-start; }
+.steps > :first-child { margin-left: auto; }
+.steps > :last-child { margin-right: auto; }
+.step-tab, .step-tab .num, .step-tab .lock { flex-shrink: 0; }
+.lbl-short { display: none; }
+@media (max-width: 1400px) {
+  .lbl-full { display: none; }
+  .lbl-short { display: inline; }
+}
+@media (max-width: 1040px) {
+  .top { flex-wrap: wrap; padding: .6rem .9rem; row-gap: .4rem; }
   .brand { flex: 1; }
-  .steps { order: 3; flex-basis: 100%; justify-content: flex-start; }
+  .steps { order: 3; flex-basis: 100%; }
+}
+@media (max-width: 720px) {
+  .step-tab { padding: .4rem .35rem; gap: .25rem; }
+  .step-tab .lbl { display: none; }
+  .step-tab.on .lbl-short { display: inline; }
+  .step-tab .lock { width: 10px; height: 10px; }
 }
 
 /* ---------- content ---------- */

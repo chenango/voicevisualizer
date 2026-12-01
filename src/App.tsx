@@ -12,13 +12,13 @@ import { DuplicatesModal } from './Duplicates'
 import { useMentee, useProjects, Locked, LockIcon, ProjectsStep, projectBoard, type ProjectsApi } from './Mentee'
 
 const STEPS = [
-  { key: 'taste', label: 'Taste Inspiration', mentee: false },
-  { key: 'cut', label: 'Style Inspiration', mentee: false },
-  { key: 'arrange', label: 'Arrange', mentee: false },
-  { key: 'portfolio', label: 'Your Work', mentee: true },
-  { key: 'gap', label: 'Gap Map', mentee: true },
-  { key: 'reference', label: 'Reference Test', mentee: true },
-  { key: 'projects', label: 'Project Boards', mentee: true },
+  { key: 'taste', label: 'Taste Inspiration', short: 'Taste', mentee: false },
+  { key: 'cut', label: 'Style Inspiration', short: 'Style', mentee: false },
+  { key: 'arrange', label: 'Arrange', short: 'Arrange', mentee: false },
+  { key: 'portfolio', label: 'Your Work', short: 'Your Work', mentee: true },
+  { key: 'gap', label: 'Gap Map', short: 'Gap Map', mentee: true },
+  { key: 'reference', label: 'Reference Test', short: 'Reference', mentee: true },
+  { key: 'projects', label: 'Project Boards', short: 'Projects', mentee: true },
 ] as const
 
 const LOCKED_COPY: Record<string, { title: string; what: string }> = {
@@ -322,10 +322,11 @@ function Main() {
                 key={s.key}
                 className={`step-tab ${s.key === step ? 'on' : ''} ${locked ? 'locked-tab' : ''}`}
                 onClick={() => goTo(s.key)}
-                title={locked ? 'Mentee tool' : undefined}
+                title={locked ? `${s.label} (mentee tool)` : s.label}
               >
                 <span className="num">{i + 1}</span>
-                <span className="lbl">{s.label}</span>
+                <span className="lbl lbl-full">{s.label}</span>
+                <span className="lbl lbl-short">{s.short}</span>
                 {locked && <LockIcon />}
               </button>
             )
