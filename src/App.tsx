@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
   APP_NAME, TAGLINE, CATEGORIES, GAP_SIDES, configured, supabase, signUrls, addPainting, fetchImageByLink,
-  isInstagram, looksLikeUrl, hostOf, BUCKET, isPinterestBoard, fetchPinterestBoard,
+  isInstagram, looksLikeUrl, hostOf, BUCKET, isPinterestBoard, fetchPinterestBoard, parsePinsPayload,
   type Board, type Painting, type BoardPin,
 } from './lib'
 import { ArrangeGrid, RefGrid, type RefItem } from './Arrange'
+import { bookmarkletHref } from './bookmarklet'
 import { useMentee, useProjects, Locked, LockIcon, ProjectsStep, projectBoard, type ProjectsApi } from './Mentee'
 
 const STEPS = [
@@ -62,7 +63,8 @@ function Main() {
   const [open, setOpen] = useState<Painting | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
   const [checked, setChecked] = useState(false)
-  const [picker, setPicker] = useState<{ board: Board; link: string } | null>(null)
+  const [picker, setPicker] = useState<{ board: Board; link: string; pins?: BoardPin[]; name?: string } | null>(null)
+  const [awaitingImport, setAwaitingImport] = useState(() => location.pathname === '/import')
   const [isMentee, setIsMentee] = useMentee(session?.user?.id)
   const projectsApi = useProjects(Boolean(isMentee))
 
@@ -176,19 +178,27 @@ function Main() {
   const importPins = useCallback(
     async (board: Board, pins: BoardPin[]) => {
       if (!user || !pins.length) return
-      setBusy({ done: 0, total: pins.length })
+      let done = 0
       let failed = 0
-      for (let i = 0; i < pins.length; i++) {
-        try {
-          const blob = await fetchImageByLink(pins[i].image)
-          const p = await addPainting(user.id, board, blob, pins[i].pinUrl)
-          setPaintings((ps) => [...ps, p])
-        } catch (e) {
-          console.error(e)
-          failed++
+      setBusy({ done: 0, total: pins.length })
+      const queue = [...pins]
+      const worker = async () => {
+        for (;;) {
+          const pin = queue.shift()
+          if (!pin) return
+          try {
+            const blob = await fetchImageByLink(pin.image)
+            const p = await addPainting(user.id, board, blob, pin.pinUrl)
+            setPaintings((ps) => [...ps, p])
+          } catch (e) {
+            console.error(e)
+            failed++
+          }
+          done++
+          setBusy({ done, total: pins.length })
         }
-        setBusy({ done: i + 1, total: pins.length })
       }
+      await Promise.all([worker(), worker(), worker(), worker()])
       setBusy(null)
       setToast(
         failed
@@ -198,6 +208,44 @@ function Main() {
     },
     [user],
   )
+
+  // ---- receive pins from the Send to BrushPrint bookmark (opened at /import)
+  useEffect(() => {
+    if (!awaitingImport || !user) return
+    let got = false
+    const accept = (data: any) => {
+      const parsed = parsePinsPayload(data)
+      if (!parsed || got) return
+      got = true
+      setAwaitingImport(false)
+      history.replaceState(null, '', '/')
+      setStep('taste')
+      setPicker({ board: 'taste', link: '', pins: parsed.pins, name: parsed.board })
+    }
+    const onMsg = (e: MessageEvent) => {
+      if (!/^https:\/\/([a-z0-9-]+\.)*pinterest\.[a-z.]+$/i.test(e.origin)) return
+      accept(e.data)
+    }
+    const onPaste = (e: ClipboardEvent) => {
+      try {
+        accept(JSON.parse(e.clipboardData?.getData('text') || ''))
+      } catch {}
+    }
+    window.addEventListener('message', onMsg)
+    document.addEventListener('paste', onPaste)
+    let tries = 0
+    const ping = setInterval(() => {
+      if (got || tries++ > 20) return clearInterval(ping)
+      try {
+        window.opener?.postMessage({ type: 'bp-ready' }, '*')
+      } catch {}
+    }, 700)
+    return () => {
+      clearInterval(ping)
+      window.removeEventListener('message', onMsg)
+      document.removeEventListener('paste', onPaste)
+    }
+  }, [awaitingImport, user])
 
   // ---- updating
   const updatePainting = useCallback(async (id: string, patch: Partial<Painting>) => {
@@ -350,11 +398,24 @@ function Main() {
       {picker && (
         <PinterestPicker
           initialLink={picker.link}
+          initialPins={picker.pins}
+          boardName={picker.name}
+          canPortfolio={Boolean(isMentee)}
+          defaultBoard={picker.board}
           onClose={() => setPicker(null)}
-          onImport={(pins) => {
-            const b = picker.board
+          onImport={(pins, b) => {
             setPicker(null)
+            if (b !== step) setStep(b === 'portfolio' ? 'portfolio' : 'taste')
             importPins(b, pins)
+          }}
+        />
+      )}
+
+      {awaitingImport && loaded && (
+        <WaitingForPins
+          onCancel={() => {
+            setAwaitingImport(false)
+            history.replaceState(null, '', '/')
           }}
         />
       )}
@@ -1299,18 +1360,84 @@ function SignIn() {
   )
 }
 
+function WaitingForPins({ onCancel }: { onCancel: () => void }) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 3500)
+    return () => clearTimeout(t)
+  }, [])
+  return (
+    <Modal onClose={onCancel}>
+      <h2>Getting your Pinterest pins…</h2>
+      {!slow ? (
+        <p>One moment.</p>
+      ) : (
+        <>
+          <p>
+            Your pins didn’t come through on their own. They’re copied, though: press <strong>Cmd+V</strong> (Mac) or{' '}
+            <strong>Ctrl+V</strong> (Windows) now to paste them in.
+          </p>
+          <p className="fine">If that doesn’t work, go back to your Pinterest tab and click Open in BrushPrint again.</p>
+        </>
+      )}
+      <button className="btn ghost" onClick={onCancel}>
+        Cancel
+      </button>
+    </Modal>
+  )
+}
+
+function BookmarkletInstall() {
+  const ref = useRef<HTMLAnchorElement>(null)
+  useEffect(() => {
+    ref.current?.setAttribute('href', bookmarkletHref(location.origin))
+  }, [])
+  return (
+    <details className="bm-install">
+      <summary>Big board? Bring in every pin at once</summary>
+      <p>This works on a computer, for boards of any size, including secret boards. You set it up once.</p>
+      <ol>
+        <li>
+          Show your bookmarks bar: press <strong>Cmd+Shift+B</strong> (Mac) or <strong>Ctrl+Shift+B</strong> (Windows).
+        </li>
+        <li>
+          Drag this button up onto your bookmarks bar:{' '}
+          <a ref={ref} className="bm-button" onClick={(e) => e.preventDefault()} title="Drag me to your bookmarks bar">
+            Send to BrushPrint
+          </a>
+        </li>
+        <li>Open one of your boards on Pinterest and click <strong>Send to BrushPrint</strong> in your bookmarks bar.</li>
+        <li>
+          It scrolls your whole board and collects every pin. When it’s done, click <strong>Open in BrushPrint</strong>{' '}
+          and choose which ones to bring in.
+        </li>
+      </ol>
+      <p className="fine">Using board sections? Open each section and run it there too.</p>
+    </details>
+  )
+}
+
 function PinterestPicker({
   initialLink,
+  initialPins,
+  boardName,
+  canPortfolio,
+  defaultBoard,
   onClose,
   onImport,
 }: {
   initialLink: string
+  initialPins?: BoardPin[]
+  boardName?: string
+  canPortfolio?: boolean
+  defaultBoard?: Board
   onClose: () => void
-  onImport: (pins: BoardPin[]) => void
+  onImport: (pins: BoardPin[], board: Board) => void
 }) {
   const [link, setLink] = useState(initialLink)
-  const [pins, setPins] = useState<BoardPin[] | null>(null)
-  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [pins, setPins] = useState<BoardPin[] | null>(initialPins || null)
+  const [picked, setPicked] = useState<Set<string>>(() => new Set((initialPins || []).map((p) => p.id)))
+  const [target, setTarget] = useState<Board>(defaultBoard || 'taste')
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState('')
 
@@ -1343,9 +1470,14 @@ function PinterestPicker({
 
   return (
     <Modal onClose={onClose} wide>
-      <h2>Import from a Pinterest board</h2>
-      <p>Paste the link to one of your public boards. Then pick the paintings you want to bring over.</p>
-      <form
+      <h2>{initialPins ? `Import ${boardName ? `“${boardName}”` : 'your Pinterest board'}` : 'Import from a Pinterest board'}</h2>
+      {initialPins ? (
+        <p>All {initialPins.length} pins are selected. Tap any you want to leave out, then import.</p>
+      ) : (
+        <p>Paste the link to one of your public boards. Then pick the paintings you want to bring over.</p>
+      )}
+      {!initialPins && <BookmarkletInstall />}
+      {!initialPins && <form
         className="gate-form"
         onSubmit={(e) => {
           e.preventDefault()
@@ -1362,7 +1494,7 @@ function PinterestPicker({
         <button className="btn" disabled={loading || !link.trim()}>
           {loading ? 'Loading…' : 'Show pins'}
         </button>
-      </form>
+      </form>}
       {err && <p className="err">{err}</p>}
       {pins && (
         <>
@@ -1390,10 +1522,21 @@ function PinterestPicker({
               </button>
             ))}
           </div>
-          <p className="fine">
-            Pinterest shares only a board’s most recent pins this way. For older ones, add them by link with the link
-            box.
-          </p>
+          {!initialPins && (
+            <p className="fine">
+              Pinterest shares only a board’s most recent pins this way. For the whole board, use the Send to
+              BrushPrint button above.
+            </p>
+          )}
+          {canPortfolio && (
+            <label className="board-select">
+              Add to
+              <select value={target} onChange={(e) => setTarget(e.target.value as Board)}>
+                <option value="taste">Taste Inspiration</option>
+                <option value="portfolio">Your Work</option>
+              </select>
+            </label>
+          )}
           <div className="pick-actions">
             <button className="btn ghost" onClick={onClose}>
               Cancel
@@ -1401,7 +1544,7 @@ function PinterestPicker({
             <button
               className="btn primary"
               disabled={!picked.size}
-              onClick={() => onImport(pins.filter((p) => picked.has(p.id)))}
+              onClick={() => onImport(pins.filter((p) => picked.has(p.id)), target)}
             >
               Import {picked.size || ''} painting{picked.size === 1 ? '' : 's'}
             </button>

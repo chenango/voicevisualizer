@@ -266,3 +266,12 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .masonry.dense .tile { margin-bottom: 6px; border-radius: 2px; }
 .masonry.dense .tile img, .masonry.dense .tile .ph { border-radius: 2px; }
 @media (max-width: 760px) { .well.scroll.tall { height: 55vh; min-height: 280px; } }
+
+/* ---------- send to brushprint install ---------- */
+.bm-install { background: #f5f5f3; border: 1px solid var(--line); border-radius: 10px; padding: .8rem 1rem; margin: 0 0 1rem; }
+.bm-install summary { cursor: pointer; font-weight: 600; }
+.bm-install ol { padding-left: 1.2rem; margin: .6rem 0; }
+.bm-install li { margin-bottom: .5rem; }
+.bm-install p { margin: .6rem 0 0; }
+.bm-button { display: inline-block; background: var(--ink); color: #fff !important; text-decoration: none; font-weight: 600; font-size: .88rem; padding: .35rem .8rem; border-radius: 8px; cursor: grab; }
+@media (hover: none) { .bm-install { display: none; } }

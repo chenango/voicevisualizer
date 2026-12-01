@@ -90,7 +90,7 @@ function resize(src: ImageBitmap | HTMLImageElement, maxEdge: number, quality: n
 
 export async function addPainting(userId: string, board: Board, file: Blob, sourceUrl?: string | null) {
   const bmp = await toBitmap(file)
-  const full = await resize(bmp, 1800, 0.86)
+  const full = await resize(bmp, 1600, 0.82)
   const thumb = await resize(bmp, 640, 0.8)
   const id = crypto.randomUUID()
   const path = `${userId}/${id}.jpg`
@@ -188,3 +188,18 @@ export const VSL_URL = 'https://youtu.be/jwwrb7TnZKA'
 
 export type Project = { id: string; user_id: string; name: string; created_at: string }
 export type Pick = { project_id: string; painting_id: string; status: 'keep' | 'skip'; created_at: string }
+
+export function parsePinsPayload(data: any): { board: string; pins: BoardPin[] } | null {
+  if (!data || data.type !== 'bp-pins' || !Array.isArray(data.pins)) return null
+  const pins: BoardPin[] = data.pins
+    .filter((p: any) => p && typeof p.image === 'string' && /^https:\/\/i\.pinimg\.com\//.test(p.image))
+    .slice(0, 3000)
+    .map((p: any) => ({
+      id: String(p.id || p.image),
+      image: p.image,
+      thumb: typeof p.thumb === 'string' && /^https:\/\/i\.pinimg\.com\//.test(p.thumb) ? p.thumb : p.image,
+      pinUrl: typeof p.pinUrl === 'string' && /^https:\/\/www\.pinterest\.com\/pin\//.test(p.pinUrl) ? p.pinUrl : null,
+      title: typeof p.title === 'string' ? p.title.slice(0, 140) : '',
+    }))
+  return pins.length ? { board: typeof data.board === 'string' ? data.board.slice(0, 120) : '', pins } : null
+}
