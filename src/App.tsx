@@ -929,15 +929,15 @@ function ArrangeStep({
         <li>Move the groups you’re most drawn to toward the top.</li>
         <li>Move the groups you’re least motivated to pursue right now toward the bottom.</li>
       </ol>
+      <p className="intro tip">
+        Tip: click paintings to select several at once (hold Shift to select a whole run), then move them to the top,
+        middle or bottom. Drag single paintings to fine-tune. Double-click to see one up close.
+      </p>
       <div className="well">
       <ArrangeGrid
         items={style}
         urls={urls}
-        onReorder={(ordered) => {
-          ordered.forEach((p, i) => {
-            if (p.style_order !== i + 1) update(p.id, { style_order: i + 1 })
-          })
-        }}
+        onSetOrders={(updates) => updates.forEach((u) => update(u.id, { style_order: u.order }))}
         onRemove={(p) => update(p.id, { style_status: 'skip' })}
         onOpen={onOpen}
       />

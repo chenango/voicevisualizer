@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   DndContext, closestCenter, PointerSensor, TouchSensor, KeyboardSensor, useSensor, useSensors, DragOverlay,
   type DragEndEvent, type DragStartEvent,
@@ -8,22 +8,44 @@ import { CSS } from '@dnd-kit/utilities'
 import type { Painting } from './lib'
 import { Thumb } from './App'
 
+type OrderUpdate = { id: string; order: number }
+
+// Give every painting a clean 1..n order if any are missing or tied
+function normalized(list: Painting[]) {
+  let ok = true
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i].style_order
+    if (o == null || (i > 0 && !(o > (list[i - 1].style_order as number)))) ok = false
+  }
+  if (ok) return { list, updates: [] as OrderUpdate[] }
+  const fixed = list.map((p, i) => ({ ...p, style_order: i + 1 }))
+  return { list: fixed, updates: fixed.map((p) => ({ id: p.id, order: p.style_order as number })) }
+}
+
 export function ArrangeGrid({
   items,
   urls,
-  onReorder,
+  onSetOrders,
   onRemove,
   onOpen,
 }: {
   items: Painting[]
   urls: Record<string, string>
-  onReorder: (ordered: Painting[]) => void
+  onSetOrders: (updates: OrderUpdate[]) => void
   onRemove: (p: Painting) => void
   onOpen: (p: Painting) => void
 }) {
   const [order, setOrder] = useState(items)
   const [active, setActive] = useState<Painting | null>(null)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [anchor, setAnchor] = useState<string | null>(null)
+  const [note, setNote] = useState('')
   useEffect(() => setOrder(items), [items])
+  useEffect(() => {
+    if (!note) return
+    const t = setTimeout(() => setNote(''), 2500)
+    return () => clearTimeout(t)
+  }, [note])
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -31,35 +53,142 @@ export function ArrangeGrid({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
 
-  const onStart = (e: DragStartEvent) => setActive(order.find((p) => p.id === e.active.id) || null)
+  const commit = (list: Painting[], updates: OrderUpdate[]) => {
+    setOrder(list)
+    if (updates.length) onSetOrders(updates)
+  }
+
+  // a drag ends with a mouse-up that the browser also reports as a click; ignore that click
+  const justDragged = useRef(false)
+  const onStart = (e: DragStartEvent) => {
+    justDragged.current = true
+    setActive(order.find((p) => p.id === e.active.id) || null)
+  }
   const onEnd = (e: DragEndEvent) => {
     setActive(null)
+    setTimeout(() => (justDragged.current = false), 0)
     const { active, over } = e
     if (!over || active.id === over.id) return
     const from = order.findIndex((p) => p.id === active.id)
     const to = order.findIndex((p) => p.id === over.id)
-    const next = arrayMove(order, from, to)
-    setOrder(next)
-    onReorder(next)
+    const base = normalized(arrayMove(order, from, to))
+    if (base.updates.length) return commit(base.list, base.updates)
+    // only the dragged painting changes: put it halfway between its new neighbors
+    const list = [...base.list]
+    const prev = list[to - 1]?.style_order
+    const next = list[to + 1]?.style_order
+    const o = prev == null ? (next as number) - 1 : next == null ? prev + 1 : (prev + next) / 2
+    if (prev != null && next != null && next - prev < 1e-6) {
+      const fixed = list.map((p, i) => ({ ...p, style_order: i + 1 }))
+      return commit(fixed, fixed.map((p) => ({ id: p.id, order: p.style_order as number })))
+    }
+    list[to] = { ...list[to], style_order: o }
+    commit(list, [{ id: list[to].id, order: o }])
+  }
+
+  const toggle = (id: string, shift: boolean) => {
+    if (justDragged.current) return
+    setSelected((sel) => {
+      const n = new Set(sel)
+      if (shift && anchor) {
+        const a = order.findIndex((p) => p.id === anchor)
+        const b = order.findIndex((p) => p.id === id)
+        const [lo, hi] = a < b ? [a, b] : [b, a]
+        for (let i = lo; i <= hi; i++) n.add(order[i].id)
+      } else if (n.has(id)) n.delete(id)
+      else n.add(id)
+      return n
+    })
+    setAnchor(id)
+  }
+
+  const moveSelected = (where: 'top' | 'middle' | 'bottom') => {
+    const start = normalized(order)
+    const picked = start.list.filter((p) => selected.has(p.id))
+    const rest = start.list.filter((p) => !selected.has(p.id))
+    const k = picked.length
+    if (!k) return
+    let orders: number[]
+    let list: Painting[]
+    const first = rest[0]?.style_order ?? 0
+    const last = rest[rest.length - 1]?.style_order ?? 0
+    if (where === 'top' || !rest.length) {
+      orders = picked.map((_, i) => first - (k - i))
+      list = [...picked, ...rest]
+    } else if (where === 'bottom') {
+      orders = picked.map((_, i) => last + i + 1)
+      list = [...rest, ...picked]
+    } else {
+      const m = Math.floor(rest.length / 2)
+      const a = rest[m - 1]?.style_order
+      const b = rest[m]?.style_order
+      orders =
+        a == null
+          ? picked.map((_, i) => (b as number) - (k - i))
+          : b == null
+            ? picked.map((_, i) => a + i + 1)
+            : picked.map((_, i) => a + ((b - a) * (i + 1)) / (k + 1))
+      list = [...rest.slice(0, m), ...picked, ...rest.slice(m)]
+    }
+    const moved = picked.map((p, i) => ({ ...p, style_order: orders[i] }))
+    const byId = new Map(moved.map((p) => [p.id, p]))
+    list = list.map((p) => byId.get(p.id) || p)
+    commit(list, [...start.updates.filter((u) => !byId.has(u.id)), ...moved.map((p) => ({ id: p.id, order: p.style_order as number }))])
+    setSelected(new Set())
+    setNote(`Moved ${k} painting${k === 1 ? '' : 's'} to the ${where}.`)
   }
 
   return (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={onStart} onDragEnd={onEnd} onDragCancel={() => setActive(null)}>
-      <SortableContext items={order.map((p) => p.id)} strategy={rectSortingStrategy}>
-        <div className="arrange-grid">
-          {order.map((p, i) => (
-            <SortableTile key={p.id} p={p} i={i} urls={urls} onRemove={onRemove} onOpen={onOpen} />
-          ))}
-        </div>
-      </SortableContext>
-      <DragOverlay>
-        {active ? (
-          <div className="arr-tile overlay">
-            <Thumb p={active} urls={urls} />
+    <>
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={onStart} onDragEnd={onEnd} onDragCancel={() => { setActive(null); setTimeout(() => (justDragged.current = false), 0) }}>
+        <SortableContext items={order.map((p) => p.id)} strategy={rectSortingStrategy}>
+          <div className="arrange-grid">
+            {order.map((p, i) => (
+              <SortableTile
+                key={p.id}
+                p={p}
+                i={i}
+                urls={urls}
+                selected={selected.has(p.id)}
+                onToggle={toggle}
+                onRemove={onRemove}
+                onOpen={onOpen}
+              />
+            ))}
           </div>
-        ) : null}
-      </DragOverlay>
-    </DndContext>
+        </SortableContext>
+        <DragOverlay>
+          {active ? (
+            <div className="arr-tile overlay">
+              <Thumb p={active} urls={urls} />
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
+      {(selected.size > 0 || note) && (
+        <div className="move-bar">
+          {selected.size > 0 ? (
+            <>
+              <span className="move-count">{selected.size} selected</span>
+              <button className="btn sm" onClick={() => moveSelected('top')}>
+                Move to top
+              </button>
+              <button className="btn sm" onClick={() => moveSelected('middle')}>
+                Move to middle
+              </button>
+              <button className="btn sm" onClick={() => moveSelected('bottom')}>
+                Move to bottom
+              </button>
+              <button className="link" onClick={() => setSelected(new Set())}>
+                Clear
+              </button>
+            </>
+          ) : (
+            <span className="move-count">{note}</span>
+          )}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -67,12 +196,16 @@ function SortableTile({
   p,
   i,
   urls,
+  selected,
+  onToggle,
   onRemove,
   onOpen,
 }: {
   p: Painting
   i: number
   urls: Record<string, string>
+  selected: boolean
+  onToggle: (id: string, shift: boolean) => void
   onRemove: (p: Painting) => void
   onOpen: (p: Painting) => void
 }) {
@@ -80,12 +213,14 @@ function SortableTile({
   return (
     <div
       ref={setNodeRef}
-      className={`arr-tile ${isDragging ? 'dragging' : ''}`}
+      className={`arr-tile ${isDragging ? 'dragging' : ''} ${selected ? 'selected' : ''}`}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       {...attributes}
       {...listeners}
+      onClick={(e) => onToggle(p.id, e.shiftKey)}
     >
       <span className="arr-num">{i + 1}</span>
+      <span className="arr-check">{selected ? '✓' : ''}</span>
       <div className="arr-img" onDoubleClick={() => onOpen(p)}>
         <Thumb p={p} urls={urls} />
       </div>
@@ -93,7 +228,10 @@ function SortableTile({
         className="arr-x"
         title="Take off style board"
         onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => onRemove(p)}
+        onClick={(e) => {
+          e.stopPropagation()
+          onRemove(p)
+        }}
       >
         ×
       </button>
