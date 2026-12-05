@@ -24,6 +24,18 @@ export default async function handler(req, res) {
   const user = await userRes.json()
   if (!user?.email) return res.status(400).json({ error: 'No email' })
 
+  // First name: from the painter's account, or from the sign-in form
+  const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 50)
+  let body = req.body
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body)
+    } catch {
+      body = {}
+    }
+  }
+  const firstName = clean(user.user_metadata?.first_name) || clean(body?.firstName)
+
   const headers = {
     authorization: `Bearer ${GHL_PRIVATE_TOKEN}`,
     version: '2021-07-28',
@@ -42,6 +54,25 @@ export default async function handler(req, res) {
   if (!up.ok || !contactId) {
     console.error('GHL upsert failed', up.status, upBody)
     return res.status(502).json({ error: 'GHL upsert failed' })
+  }
+
+  // 1b. Fill in the first name only if the contact doesn't have one yet,
+  //     so a name already in GHL is never overwritten
+  if (firstName) {
+    let existing = upBody?.contact?.firstName
+    if (existing === undefined) {
+      const g = await fetch(`${GHL}/contacts/${contactId}`, { headers })
+      const gBody = await g.json().catch(() => ({}))
+      existing = gBody?.contact?.firstName
+    }
+    if (!clean(existing)) {
+      const n = await fetch(`${GHL}/contacts/${contactId}`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ firstName }),
+      })
+      if (!n.ok) console.error('GHL first name failed', n.status, await n.text())
+    }
   }
 
   // 2. Add the tag on its own, which keeps existing tags

@@ -73,6 +73,7 @@ function Main() {
 
   const user = session?.user
   const email = user?.email || ''
+  const firstName = cleanName(user?.user_metadata?.first_name || '')
 
   // ---- auth bootstrap
   useEffect(() => {
@@ -100,15 +101,45 @@ function Main() {
     if (user?.id) loadPaintings()
   }, [user?.id, loadPaintings])
 
-  // Add the painter to GHL once per device (the server side is safe to repeat)
+  // Save the first name typed on the sign-in screen to the painter's account
   useEffect(() => {
-    if (!session || !user?.email) return
-    const key = `sb_ghl_${user.id}`
-    if (localStorage.getItem(key)) return
-    fetch('/api/opt-in', { method: 'POST', headers: { authorization: `Bearer ${session.access_token}` } })
-      .then((r) => r.ok && localStorage.setItem(key, '1'))
+    if (!user?.id || firstName) return
+    let pending = ''
+    try {
+      pending = cleanName(localStorage.getItem(PENDING_NAME_KEY) || '')
+    } catch {}
+    if (!pending) return
+    supabase.auth.updateUser({ data: { first_name: pending } }).then(({ error }) => {
+      if (!error) {
+        try {
+          localStorage.removeItem(PENDING_NAME_KEY)
+        } catch {}
+      }
+    })
+  }, [user?.id, firstName])
+
+  // Add the painter to GHL once per device, once we have their first name
+  // (the server side is safe to repeat)
+  useEffect(() => {
+    if (!session || !user?.email || !firstName) return
+    const key = `sb_ghl_name_${user.id}`
+    try {
+      if (localStorage.getItem(key)) return
+    } catch {}
+    fetch('/api/opt-in', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${session.access_token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ firstName }),
+    })
+      .then((r) => {
+        if (r.ok) {
+          try {
+            localStorage.setItem(key, '1')
+          } catch {}
+        }
+      })
       .catch(() => {})
-  }, [session, user?.id, user?.email])
+  }, [session, user?.id, user?.email, firstName])
 
   // ---- signed urls for thumbs + full images
   useEffect(() => {
@@ -309,6 +340,7 @@ function Main() {
 
   if (!checked) return <div className="center-msg">Loading…</div>
   if (!session) return <SignIn />
+  if (!firstName && !hasPendingName()) return <NamePrompt />
 
   return (
     <div className="app">
@@ -1308,7 +1340,69 @@ function DetailModal({
   )
 }
 
+const PENDING_NAME_KEY = 'bp_pending_first_name'
+
+function cleanName(s: string) {
+  return String(s).replace(/\s+/g, ' ').trim().slice(0, 50)
+}
+
+function hasPendingName() {
+  try {
+    return Boolean(cleanName(localStorage.getItem(PENDING_NAME_KEY) || ''))
+  } catch {
+    return false
+  }
+}
+
+// One-time ask for painters who signed in before the name field existed
+function NamePrompt() {
+  const [name, setName] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState('')
+
+  const save = async (ev: React.FormEvent) => {
+    ev.preventDefault()
+    const n = cleanName(name)
+    if (!n) return setErr('Please enter your first name.')
+    setErr('')
+    setSaving(true)
+    const { error } = await supabase.auth.updateUser({ data: { first_name: n } })
+    setSaving(false)
+    if (error) setErr('That didn’t save. Please try again.')
+  }
+
+  return (
+    <div className="signin">
+      <div className="signin-card">
+        <div className="brand">{APP_NAME}</div>
+        <div className="tagline">{TAGLINE}</div>
+        <h1>What’s your first name?</h1>
+        <form onSubmit={save} className="gate-form">
+          <input
+            autoFocus
+            autoComplete="given-name"
+            placeholder="First name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <button className="btn primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Open my boards'}
+          </button>
+        </form>
+        {err && <p className="err">{err}</p>}
+      </div>
+    </div>
+  )
+}
+
 function SignIn() {
+  const [firstName, setFirstName] = useState(() => {
+    try {
+      return localStorage.getItem(PENDING_NAME_KEY) || ''
+    } catch {
+      return ''
+    }
+  })
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [stage, setStage] = useState<'email' | 'code'>('email')
@@ -1318,11 +1412,19 @@ function SignIn() {
 
   const send = async (ev?: React.FormEvent) => {
     ev?.preventDefault()
+    const n = cleanName(firstName)
+    if (!n) return setErr('Please enter your first name.')
     const e = email.trim().toLowerCase()
     if (!/^\S+@\S+\.\S+$/.test(e)) return setErr('That email doesn’t look right.')
     setErr('')
+    try {
+      localStorage.setItem(PENDING_NAME_KEY, n)
+    } catch {}
     setSending(true)
-    const { error } = await supabase.auth.signInWithOtp({ email: e, options: { shouldCreateUser: true } })
+    const { error } = await supabase.auth.signInWithOtp({
+      email: e,
+      options: { shouldCreateUser: true, data: { first_name: n } },
+    })
     setSending(false)
     if (error) return setErr(error.message)
     setEmail(e)
@@ -1356,11 +1458,19 @@ function SignIn() {
               Your boards save to your email, so you can open them on your phone or your computer. No password. We’ll
               send you a code to sign in.
             </p>
-            <form onSubmit={send} className="gate-form">
+            <form onSubmit={send} className="gate-form stack">
+              <input
+                autoFocus
+                autoComplete="given-name"
+                placeholder="First name"
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                required
+              />
               <input
                 type="email"
-                autoFocus
                 autoComplete="email"
+                required
                 placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
