@@ -47,7 +47,7 @@ export default async function handler(req, res) {
   const up = await fetch(`${GHL}/contacts/upsert`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ locationId: GHL_LOCATION_ID, email: user.email, source: 'BrushPrint™' }),
+    body: JSON.stringify({ locationId: GHL_LOCATION_ID, email: user.email }),
   })
   const upBody = await up.json().catch(() => ({}))
   const contactId = upBody?.contact?.id
@@ -56,23 +56,25 @@ export default async function handler(req, res) {
     return res.status(502).json({ error: 'GHL upsert failed' })
   }
 
-  // 1b. Fill in the first name only if the contact doesn't have one yet,
-  //     so a name already in GHL is never overwritten
-  if (firstName) {
-    let existing = upBody?.contact?.firstName
-    if (existing === undefined) {
-      const g = await fetch(`${GHL}/contacts/${contactId}`, { headers })
-      const gBody = await g.json().catch(() => ({}))
-      existing = gBody?.contact?.firstName
-    }
-    if (!clean(existing)) {
-      const n = await fetch(`${GHL}/contacts/${contactId}`, {
-        method: 'PUT',
-        headers,
-        body: JSON.stringify({ firstName }),
-      })
-      if (!n.ok) console.error('GHL first name failed', n.status, await n.text())
-    }
+  // 1b. Fill in first name and Source only where the contact doesn't have one
+  //     yet, so nothing already in GHL is overwritten (Source keeps the
+  //     painter's first lead magnet)
+  let current = upBody?.contact || {}
+  if (current.firstName === undefined || current.source === undefined) {
+    const g = await fetch(`${GHL}/contacts/${contactId}`, { headers })
+    const gBody = await g.json().catch(() => ({}))
+    current = gBody?.contact || current
+  }
+  const fill = {}
+  if (firstName && !clean(current.firstName)) fill.firstName = firstName
+  if (!clean(current.source)) fill.source = 'BrushPrint™'
+  if (Object.keys(fill).length) {
+    const n = await fetch(`${GHL}/contacts/${contactId}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(fill),
+    })
+    if (!n.ok) console.error('GHL fill-in failed', n.status, await n.text())
   }
 
   // 2. Add the tag on its own, which keeps existing tags

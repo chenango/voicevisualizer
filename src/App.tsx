@@ -1458,9 +1458,10 @@ function SignIn() {
               Your boards save to your email, so you can open them on your phone or your computer. No password. We’ll
               send you a code to sign in.
             </p>
-            <form onSubmit={send} className="gate-form stack">
+            <form onSubmit={send} className="gate-form stack" id="brushprint-signin" name="brushprint-signin">
               <input
                 autoFocus
+                name="first_name"
                 autoComplete="given-name"
                 placeholder="First name"
                 value={firstName}
@@ -1469,6 +1470,7 @@ function SignIn() {
               />
               <input
                 type="email"
+                name="email"
                 autoComplete="email"
                 required
                 placeholder="you@example.com"
