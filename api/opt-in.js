@@ -12,8 +12,8 @@ const GHL = 'https://services.leadconnectorhq.com'
 // Other tools of Chelsea's that share this login can use this endpoint too.
 // Each gets its own tag and Source. (Tag env vars are optional overrides.)
 const TOOLS = {
-  brushprint: { tag: () => process.env.GHL_TAG || 'brushprint-optin', source: 'BrushPrint™' },
-  sightwise: { tag: () => process.env.GHL_TAG_SIGHTWISE || 'sightwise-optin', source: 'SightWise™' },
+  brushprint: { tags: () => [process.env.GHL_TAG || 'brushprint-optin'], source: 'BrushPrint™' },
+  sightwise: { tags: () => [process.env.GHL_TAG_SIGHTWISE || 'sightwise-optin', 'int-instruction'], source: 'SightWise™' },
 }
 const ALLOWED_ORIGINS = ['https://sightwisedrawing.vercel.app']
 
@@ -51,7 +51,7 @@ export default async function handler(req, res) {
   }
   const firstName = clean(user.user_metadata?.first_name) || clean(body?.firstName)
   const tool = TOOLS[body?.tool] || TOOLS.brushprint
-  const tag = tool.tag()
+  const tags = tool.tags()
 
   const headers = {
     authorization: `Bearer ${GHL_PRIVATE_TOKEN}`,
@@ -98,7 +98,7 @@ export default async function handler(req, res) {
   const t = await fetch(`${GHL}/contacts/${contactId}/tags`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ tags: [tag] }),
+    body: JSON.stringify({ tags }),
   })
   if (!t.ok) {
     console.error('GHL tag failed', t.status, await t.text())
