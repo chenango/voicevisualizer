@@ -201,7 +201,7 @@ function GuidesOverview({
         ))}
       </div>
       {topicIdx >= 0 && (
-        <div className="guide-bar">
+        <div className="guide-topic-bar">
           <span className="note-p">{GUIDE_TOPICS[topicIdx].prompt}</span>
           <button className="btn sm" onClick={() => edit(topicIdx)}>
             Change {GUIDE_TOPICS[topicIdx].label.toLowerCase()} picks

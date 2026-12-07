@@ -139,7 +139,7 @@ export const GUIDE_TOPICS: { key: string; label: string; prompt: string; optiona
     optional: true,
   },
 ]
-export const GUIDE_MAX = 5
+export const GUIDE_MAX = 10
 export type Guides = Record<string, string[]>
 
 // ---------- image processing ----------

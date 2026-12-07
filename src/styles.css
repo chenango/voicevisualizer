@@ -345,3 +345,5 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .chip-n { opacity: .7; margin-left: .2rem; }
 .guide-tags { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); font-size: .72rem; font-weight: 500; color: var(--ink); background: rgba(255,255,255,.92); padding: .1rem .45rem; border-radius: 4px; }
 .shared-guides { max-width: 1000px; }
+
+.guide-topic-bar { display: flex; flex-direction: column; align-items: flex-start; gap: .55rem; margin: .4rem 0 .9rem; }
