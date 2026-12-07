@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
-  APP_NAME, TAGLINE, CATEGORIES, GAP_SIDES, configured, supabase, signUrls, addPainting, fetchImageByLink,
+  APP_NAME, TAGLINE, GAP_GROUPS, GAP_PLAN, LEGACY_GAP, gapNote, saveNotes, configured, supabase, signUrls, addPainting, fetchImageByLink,
   isInstagram, looksLikeUrl, hostOf, BUCKET, isPinterestBoard, fetchPinterestBoard, parsePinsPayload, 
   type AddResult, type HashIndex,
   type Board, type Painting, type BoardPin,
@@ -9,6 +9,7 @@ import {
 import { ArrangeGrid, RefGrid, type RefItem } from './Arrange'
 import { bookmarkletHref } from './bookmarklet'
 import { DuplicatesModal } from './Duplicates'
+import { GuidesStep, SharedGuides } from './Guides'
 import { useMentee, useProjects, Locked, LockIcon, ProjectsStep, projectBoard, type ProjectsApi } from './Mentee'
 
 const STEPS = [
@@ -17,6 +18,7 @@ const STEPS = [
   { key: 'arrange', label: 'Arrange', short: 'Arrange', mentee: false },
   { key: 'portfolio', label: 'Your Work', short: 'Your Work', mentee: true },
   { key: 'gap', label: 'Gap Map', short: 'Gap Map', mentee: true },
+  { key: 'guides', label: 'Guide Paintings', short: 'Guides', mentee: true },
   { key: 'reference', label: 'Reference Test', short: 'Reference', mentee: true },
   { key: 'projects', label: 'Project Boards', short: 'Projects', mentee: true },
 ] as const
@@ -28,7 +30,11 @@ const LOCKED_COPY: Record<string, { title: string; what: string }> = {
   },
   gap: {
     title: 'Gap Map',
-    what: 'Map the key differences between the work you’re aiming for and the work you’re making now, one side of the triangle at a time: Signature Style, Confident Technique and Magnetic Compositions.',
+    what: 'Put your Style Inspiration beside your own work. Describe what you see in your inspiration, then name how your work compares, from the light and subjects down to the brushwork.',
+  },
+  guides: {
+    title: 'Guide Paintings',
+    what: 'Pick paintings from your Style Inspiration to guide each section of the Bootcamp, from drawing and color to composition, then filter by section whenever you come back to them.',
   },
   reference: {
     title: 'Reference Test',
@@ -427,6 +433,8 @@ function Main() {
           <ArrangeStep style={style} urls={urls} update={updatePainting} onOpen={setOpen} goCut={() => setStep('cut')} />
         ) : step === 'gap' ? (
           <GapMapStep portfolio={portfolio} style={style} urls={urls} userId={user!.id} onOpen={setOpen} />
+        ) : step === 'guides' ? (
+          <GuidesStep style={style} urls={urls} userId={user!.id} onOpen={setOpen} goCut={() => setStep('cut')} />
         ) : step === 'projects' ? (
           <ProjectsStep
             api={projectsApi}
@@ -440,7 +448,7 @@ function Main() {
           <ReferenceStep style={style} urls={urls} goCut={() => setStep('cut')} projects={projectsApi} />
         )}
 
-        {next && loaded && !(STEPS[stepIdx]?.mentee && !isMentee) && step !== 'projects' && (
+        {next && loaded && !(STEPS[stepIdx]?.mentee && !isMentee) && step !== 'projects' && step !== 'guides' && (
           <div className="next-row">
             <button className="btn primary" onClick={() => goTo(next.key)}>
               Next: {next.label} →
@@ -1012,8 +1020,8 @@ function BoardPair({
       </label>
       <div className="compare-cols">
         {[
-          { label: 'Your Work', items: portfolio },
           { label: 'Style Inspiration, in your order', items: style },
+          { label: 'Your Work', items: portfolio },
         ].map((col) => (
           <div key={col.label}>
             <div className="col-label">
@@ -1052,8 +1060,9 @@ function GapMapStep({
     <section>
       <h1>Map your gap</h1>
       <p className="intro">
-        Name the key differences between the work you’re aiming for and the work you’re making now, one side of the
-        triangle at a time. Be specific: “my darks are lighter than theirs” helps more than “mine look worse.”
+        For each area, first describe what you see in your Style Inspiration on the left. Then compare your own work on
+        the right. Use practical descriptions, with no judgment words: “my darks are lighter than theirs” helps; “mine
+        look worse” doesn’t. Notice where you already overlap, too.
       </p>
       {portfolio.length > 0 && style.length > 0 ? (
         <BoardPair portfolio={portfolio} style={style} urls={urls} onOpen={onOpen} />
@@ -1211,9 +1220,10 @@ function ReferenceStep({
 }
 
 function Notes({ userId }: { userId: string }) {
-  const [notes, setNotes] = useState<Record<string, string>>({})
+  const [notes, setNotes] = useState<Record<string, any>>({})
   const [status, setStatus] = useState('')
   const timer = useRef<number>()
+  const pending = useRef<Record<string, string>>({})
   useEffect(() => {
     supabase
       .from('profiles')
@@ -1223,29 +1233,61 @@ function Notes({ userId }: { userId: string }) {
       .then(({ data }) => data && setNotes(data.notes || {}))
   }, [userId])
   const change = (k: string, v: string) => {
-    const n = { ...notes, [k]: v }
-    setNotes(n)
+    setNotes((n) => ({ ...n, [k]: v }))
+    pending.current[k] = v
     setStatus('Saving…')
     clearTimeout(timer.current)
     timer.current = window.setTimeout(async () => {
-      const { error } = await supabase.from('profiles').update({ notes: n }).eq('id', userId)
+      const patch = pending.current
+      pending.current = {}
+      const error = await saveNotes(userId, patch)
       setStatus(error ? 'Didn’t save. Check your connection.' : 'Saved')
     }, 800)
   }
+  const legacy = LEGACY_GAP.filter((l) => typeof notes[l.key] === 'string' && notes[l.key].trim())
   return (
-    <div className="notes">
-      {GAP_SIDES.map((side) => (
-        <div key={side.side} className="gap-side">
-          <h2>{side.side}</h2>
-          {side.items.map((c) => (
-            <label key={c.key} className="note">
+    <div className="notes wide">
+      {GAP_GROUPS.map((g) => (
+        <div key={g.group} className="gap-side">
+          <h2>{g.group}</h2>
+          <p className="note-p group-hint">{g.hint}</p>
+          {g.items.map((c) => (
+            <div key={c.key} className="note">
               <span className="note-h">{c.label}</span>
-              <span className="note-p">{c.prompt}</span>
-              <textarea rows={3} value={notes[c.key] || ''} onChange={(e) => change(c.key, e.target.value)} />
-            </label>
+              <div className="note-pair">
+                <label>
+                  <span className="note-sub">In your Style Inspiration</span>
+                  <span className="note-p">{c.see}</span>
+                  <textarea rows={3} value={gapNote(notes, c.key, 'see')} onChange={(e) => change(`${c.key}_see`, e.target.value)} />
+                </label>
+                <label>
+                  <span className="note-sub">In your work</span>
+                  <span className="note-p">{c.gap}</span>
+                  <textarea rows={3} value={gapNote(notes, c.key, 'gap')} onChange={(e) => change(`${c.key}_gap`, e.target.value)} />
+                </label>
+              </div>
+            </div>
           ))}
         </div>
       ))}
+      <div className="gap-side">
+        <label className="note">
+          <span className="note-h">{GAP_PLAN.label}</span>
+          <span className="note-p">{GAP_PLAN.prompt}</span>
+          <textarea rows={4} value={notes[GAP_PLAN.key] || ''} onChange={(e) => change(GAP_PLAN.key, e.target.value)} />
+        </label>
+      </div>
+      {legacy.length > 0 && (
+        <div className="gap-side">
+          <h2>Your earlier notes</h2>
+          {legacy.map((l) => (
+            <div key={l.key} className="note">
+              <span className="note-h">{l.label}</span>
+              <p className="note-read">{notes[l.key]}</p>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="save-status">{status}</div>
     </div>
   )
@@ -1796,9 +1838,9 @@ function ShareModal({ userId, onClose }: { userId: string; onClose: () => void }
 // ======================================================================
 
 function SharedView({ token }: { token: string }) {
-  const [data, setData] = useState<{ notes: Record<string, string>; paintings: Painting[] } | null | 'missing'>(null)
+  const [data, setData] = useState<{ notes: Record<string, any>; paintings: Painting[] } | null | 'missing'>(null)
   const [urls, setUrls] = useState<Record<string, string>>({})
-  const [tab, setTab] = useState<'style' | 'portfolio' | 'taste' | 'notes'>('style')
+  const [tab, setTab] = useState<'style' | 'portfolio' | 'taste' | 'notes' | 'guides'>('style')
   const [open, setOpen] = useState<Painting | null>(null)
 
   useEffect(() => {
@@ -1821,6 +1863,7 @@ function SharedView({ token }: { token: string }) {
     { k: 'portfolio', l: `Their work (${portfolio.length})` },
     { k: 'taste', l: `Taste (${taste.length})` },
     { k: 'notes', l: 'Gap Map' },
+    { k: 'guides', l: 'Guide paintings' },
   ] as const
 
   return (
@@ -1840,19 +1883,36 @@ function SharedView({ token }: { token: string }) {
       </header>
       <main className="content">
         {tab === 'notes' ? (
-          <div className="notes">
-            {GAP_SIDES.map((side) => (
-              <div key={side.side} className="gap-side">
-                <h2>{side.side}</h2>
-                {side.items.map((c) => (
+          <div className="notes wide">
+            {GAP_GROUPS.map((g) => (
+              <div key={g.group} className="gap-side">
+                <h2>{g.group}</h2>
+                {g.items.map((c) => (
                   <div key={c.key} className="note">
                     <span className="note-h">{c.label}</span>
-                    <p className="note-read">{data.notes?.[c.key] || <em>No notes</em>}</p>
+                    <div className="note-pair">
+                      <div>
+                        <span className="note-sub">In their Style Inspiration</span>
+                        <p className="note-read">{gapNote(data.notes || {}, c.key, 'see') || <em>No notes</em>}</p>
+                      </div>
+                      <div>
+                        <span className="note-sub">In their work</span>
+                        <p className="note-read">{gapNote(data.notes || {}, c.key, 'gap') || <em>No notes</em>}</p>
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
             ))}
+            <div className="gap-side">
+              <div className="note">
+                <span className="note-h">{GAP_PLAN.label}</span>
+                <p className="note-read">{data.notes?.[GAP_PLAN.key] || <em>No notes</em>}</p>
+              </div>
+            </div>
           </div>
+        ) : tab === 'guides' ? (
+          <SharedGuides guides={(data.notes?.guides as Record<string, string[]>) || {}} style={style} urls={urls} />
         ) : (
           <Masonry items={tab === 'style' ? style : tab === 'portfolio' ? portfolio : taste} urls={urls} onOpen={setOpen} />
         )}

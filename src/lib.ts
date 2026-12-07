@@ -29,35 +29,118 @@ export type Painting = {
 
 export const BOOTCAMP_URL = 'https://www.allaprimabootcamp.com/'
 
-// Gap Map: organized by the three sides of Chelsea's triangle
-export const GAP_SIDES: { side: string; items: { key: string; label: string; prompt: string }[] }[] = [
+// Gap Map: describe the Style Inspiration first (left box), then compare your own work (right box).
+// Notes keys: `${key}_see` and `${key}_gap`. Older single notes were saved under the bare key.
+export type GapItem = { key: string; label: string; see: string; gap: string }
+export const GAP_GROUPS: { group: string; hint: string; items: GapItem[] }[] = [
   {
-    side: 'Signature Style',
+    group: 'The reference',
+    hint: 'When in doubt, imagine you’re looking for the reference photos these paintings were made from. What would those photos have to look like?',
     items: [
       {
-        key: 'style',
-        label: 'Style',
-        prompt: 'If your painting were hung among your Style Inspiration, would a stranger spot it right away? What gives it away?',
+        key: 'subject',
+        label: 'Subject & setting',
+        see: 'What subjects do you see? Indoors or outdoors? What season? What are people wearing, and how alike do the models look?',
+        gap: 'How do the subjects and settings in your work compare? Where are they already alike?',
+      },
+      {
+        key: 'light',
+        label: 'Light',
+        see: 'Where does the light come from? Is it warm or cool? Bright and direct, or soft?',
+        gap: 'How does the light in your paintings differ? Where is it already similar?',
+      },
+      {
+        key: 'composition',
+        label: 'Composition',
+        see: 'Where is the subject placed, and how much space is around it? How much background is there, and how literal is it?',
+        gap: 'How are your compositions different? Where are they already alike?',
       },
     ],
   },
   {
-    side: 'Confident Technique',
+    group: 'The painting',
+    hint: 'What the painters did with the paint, beyond what was in the reference.',
     items: [
-      { key: 'drawing', label: 'Drawing & value', prompt: 'How exact is their drawing, and what do they leave out? How light are their lights and how dark their darks, compared to yours?' },
-      { key: 'color', label: 'Color', prompt: 'Warm or cool? Bright or muted? Where do their strongest colors sit, and where do yours?' },
-      { key: 'paint', label: 'Brushwork & edges', prompt: 'Look at their brushstrokes, edges and how thick the paint is. Where is it loose, and where is it tight? Where is yours?' },
-    ],
-  },
-  {
-    side: 'Magnetic Compositions',
-    items: [
-      { key: 'composition', label: 'Composition', prompt: 'Where do they place the subject, and how much space is around it? How big are the big shapes? Where do yours differ?' },
-      { key: 'reference', label: 'Reference', prompt: 'What would it take to set up and shoot references like theirs? The light, the model, the clothes, the setting?' },
+      {
+        key: 'drawing',
+        label: 'Drawing & value',
+        see: 'How exact is the drawing, and what is left out? How light are the lights, and how dark are the darks?',
+        gap: 'How does your drawing and value compare?',
+      },
+      {
+        key: 'color',
+        label: 'Color',
+        see: 'What colors do you see in your inspiration? Warm or cool? Bright or muted? Where are the strongest colors?',
+        gap: 'What differences do you see between the color on your board and the color in your work?',
+      },
+      {
+        key: 'paint',
+        label: 'Brushwork & paint',
+        see: 'Look at the brushstrokes, edges and how thick the paint is. Where is it loose, and where is it tight?',
+        gap: 'How does your brushwork compare? Where is yours already like theirs?',
+      },
     ],
   },
 ]
-export const CATEGORIES = GAP_SIDES.flatMap((s) => s.items)
+export const GAP_PLAN = {
+  key: 'plan',
+  label: 'What this means for your next steps',
+  prompt:
+    'Which compositions should you study? Is there a change in subject matter? Brushwork you want to practice? A palette shift, or color practice? Keep it concrete and actionable.',
+}
+// notes from the earlier Gap Map that have no new home
+export const LEGACY_GAP = [
+  { key: 'style', label: 'Style' },
+  { key: 'reference', label: 'Reference' },
+]
+export const gapNote = (notes: Record<string, any>, key: string, side: 'see' | 'gap') =>
+  (notes[`${key}_${side}`] ?? (side === 'gap' && typeof notes[key] === 'string' ? notes[key] : '')) as string
+
+// Merge a patch into the painter's notes without overwriting keys another screen saved.
+export async function saveNotes(userId: string, patch: Record<string, any>) {
+  const { data, error } = await supabase.from('profiles').select('notes').eq('id', userId).single()
+  if (error) return error
+  const merged = { ...((data?.notes as Record<string, any>) || {}), ...patch }
+  const res = await supabase.from('profiles').update({ notes: merged }).eq('id', userId)
+  return res.error
+}
+
+// Guide paintings: picked from the Style Inspiration for each section of the Bootcamp
+export const GUIDE_TOPICS: { key: string; label: string; prompt: string; optional?: boolean }[] = [
+  {
+    key: 'drawing',
+    label: 'Drawing',
+    prompt: 'Pick paintings where getting the drawing accurate would be really important, where a drawing error would be high stakes. A portrait is a great example.',
+  },
+  {
+    key: 'value',
+    label: 'Value',
+    prompt: 'Pick paintings where the form or dimensionality is really subtle, or really bold.',
+  },
+  {
+    key: 'color',
+    label: 'Color',
+    prompt: 'Pick paintings with the kind of color you want in your own work.',
+  },
+  {
+    key: 'brushwork',
+    label: 'Brushwork',
+    prompt: 'Pick paintings with the edges, mark making and brushwork you want in your own work.',
+  },
+  {
+    key: 'composition',
+    label: 'Composition',
+    prompt: 'Pick compositions you’d be excited to paint that also seem the most straightforward. Usually that’s a single subject without much background.',
+  },
+  {
+    key: 'stretch',
+    label: 'Stretch goal',
+    prompt: 'Optional: pick the composition most in line with where you’re headed, even if it’s more ambitious.',
+    optional: true,
+  },
+]
+export const GUIDE_MAX = 5
+export type Guides = Record<string, string[]>
 
 // ---------- image processing ----------
 
