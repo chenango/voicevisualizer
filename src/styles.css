@@ -307,6 +307,16 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .dup-item.keep .dup-badge { background: var(--ink); color: #fff; }
 .dup-size { position: absolute; bottom: 6px; right: 6px; font-size: .7rem; padding: .05rem .4rem; border-radius: 4px; background: rgba(0,0,0,.6); color: #fff; }
 
+/* ---------- arrange: rearrange / view toggle ---------- */
+.arrange-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.arrange-head h1 { margin-right: auto; }
+.mode-toggle { display: inline-flex; border: 1.5px solid var(--ink); border-radius: 999px; overflow: hidden; }
+.mode-toggle button { border: 0; background: transparent; color: var(--ink); font: inherit; font-size: .85rem; font-weight: 600; padding: .4rem .95rem; cursor: pointer; }
+.mode-toggle button.on { background: var(--ink); color: #fff; }
+.board-view { display: flex; flex-wrap: wrap; gap: 8px; }
+.bv-tile { padding: 0; border: 0; background: none; cursor: zoom-in; display: block; }
+.bv-tile img, .bv-tile .ph { height: 100%; width: auto; display: block; border-radius: 3px; }
+
 /* ---------- arrange multi-select ---------- */
 .arr-tile.selected .arr-img { outline: 3px solid #fff; outline-offset: -3px; }
 .arr-tile.selected img { opacity: .8; }

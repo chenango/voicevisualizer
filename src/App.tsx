@@ -6,7 +6,7 @@ import {
   type AddResult, type HashIndex,
   type Board, type Painting, type BoardPin,
 } from './lib'
-import { ArrangeGrid, RefGrid, type RefItem } from './Arrange'
+import { ArrangeGrid, RefGrid, StyleBoardView, type RefItem } from './Arrange'
 import { bookmarkletHref } from './bookmarklet'
 import { DuplicatesModal } from './Duplicates'
 import { GuidesStep, SharedGuides } from './Guides'
@@ -984,9 +984,58 @@ function ArrangeStep({
         </button>
       </section>
     )
+  return <ArrangeBody style={style} urls={urls} update={update} onOpen={onOpen} />
+}
+
+function ArrangeBody({
+  style,
+  urls,
+  update,
+  onOpen,
+}: {
+  style: Painting[]
+  urls: Record<string, string>
+  update: (id: string, patch: Partial<Painting>) => void
+  onOpen: (p: Painting) => void
+}) {
+  const [mode, setMode] = useState<'edit' | 'view'>(() => {
+    try {
+      return localStorage.getItem('sb_arrange_mode') === 'view' ? 'view' : 'edit'
+    } catch {
+      return 'edit'
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('sb_arrange_mode', mode)
+    } catch {}
+  }, [mode])
+  const toggle = (
+    <div className="mode-toggle" role="tablist" aria-label="Arrange or view">
+      <button role="tab" aria-selected={mode === 'edit'} className={mode === 'edit' ? 'on' : ''} onClick={() => setMode('edit')}>
+        Rearrange
+      </button>
+      <button role="tab" aria-selected={mode === 'view'} className={mode === 'view' ? 'on' : ''} onClick={() => setMode('view')}>
+        View board
+      </button>
+    </div>
+  )
+  if (mode === 'view')
+    return (
+      <section>
+        <div className="arrange-head">
+          <h1>Your Style Inspiration</h1>
+          {toggle}
+        </div>
+        <StyleBoardView items={style} urls={urls} onOpen={onOpen} />
+      </section>
+    )
   return (
     <section>
-      <h1>Arrange your Style Inspiration</h1>
+      <div className="arrange-head">
+        <h1>Arrange your Style Inspiration</h1>
+        {toggle}
+      </div>
       <ol className="arrange-steps">
         <li>Drag similar paintings next to each other, so they form groups.</li>
         <li>Move the groups you’re most drawn to toward the top.</li>

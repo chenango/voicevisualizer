@@ -239,6 +239,51 @@ function SortableTile({
   )
 }
 
+// ---------------- finished board view ----------------
+
+// The board as it's meant to be seen: true proportions, no crop, no controls, in the painter's order
+export function StyleBoardView({
+  items,
+  urls,
+  onOpen,
+}: {
+  items: Painting[]
+  urls: Record<string, string>
+  onOpen: (p: Painting) => void
+}) {
+  const [size, setSize] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('sb_view_size'))
+      return v >= 80 && v <= 420 ? v : 200
+    } catch {
+      return 200
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('sb_view_size', String(size))
+    } catch {}
+  }, [size])
+  return (
+    <>
+      <label className="size-control">
+        <span>Smaller</span>
+        <input type="range" min={80} max={420} step={10} value={size} onChange={(e) => setSize(Number(e.target.value))} />
+        <span>Bigger</span>
+      </label>
+      <div className="well">
+        <div className="board-view">
+          {items.map((p) => (
+            <button key={p.id} className="bv-tile" style={{ height: `${size}px` }} onClick={() => onOpen(p)} title="See it up close">
+              <Thumb p={p} urls={urls} full={size > 300} />
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
+  )
+}
+
 // ---------------- Reference Test grid ----------------
 
 export type RefItem = { id: string; src: string; w: number; h: number }
