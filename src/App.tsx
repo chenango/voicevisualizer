@@ -453,7 +453,7 @@ function Main() {
         ) : step === 'arrange' ? (
           <ArrangeStep style={style} urls={urls} update={updatePainting} onOpen={setOpen} goCut={() => setStep('cut')} />
         ) : step === 'materials' ? (
-          <MaterialsStep style={style} taste={taste} userId={user!.id} />
+          <MaterialsStep style={style} taste={taste} userId={user!.id} isMentee={isMentee === true} />
         ) : step === 'gap' ? (
           <GapMapStep portfolio={portfolio} style={style} urls={urls} userId={user!.id} onOpen={setOpen} />
         ) : step === 'guides' ? (

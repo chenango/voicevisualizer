@@ -385,3 +385,7 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .mat-close a { color: #fff; font-weight: 600; }
 .mat-fine { color: var(--muted); font-size: .8rem; margin-top: 1.4rem; }
 @media (max-width: 560px) { .mat-row { flex-direction: column; } }
+.mat-later { display: inline-flex; align-items: center; gap: .2rem; padding: 0 .3rem 0 0; }
+.mat-later button { background: none; border: 0; padding: .3rem 0 .3rem .8rem; cursor: pointer; font: inherit; color: inherit; }
+.mat-later .mat-x { padding: .3rem .4rem; color: var(--muted); font-size: 1rem; line-height: 1; }
+.mat-later .mat-x:hover { color: var(--ink); }

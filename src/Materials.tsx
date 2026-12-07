@@ -14,6 +14,7 @@ type Source = { title?: string; url?: string }
 type Item = { tag?: string; text?: string; sources?: Source[] }
 type Report = { artist?: string; note?: string; palette_confirmed?: boolean; sections?: { title: string; items?: Item[] }[] }
 type SavedReport = { artist: string; report: Report; at: string }
+// Painters saved to decode later live in profiles.notes.materials_later as string[]
 
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim()
 const safeUrl = (u?: string) => (/^https?:\/\//i.test(u || '') ? u! : null)
@@ -25,8 +26,19 @@ const LOADING = [
   'Almost there. Good research takes a minute…',
 ]
 
-export function MaterialsStep({ style, taste, userId }: { style: Painting[]; taste: Painting[]; userId: string }) {
+export function MaterialsStep({
+  style,
+  taste,
+  userId,
+  isMentee,
+}: {
+  style: Painting[]
+  taste: Painting[]
+  userId: string
+  isMentee: boolean
+}) {
   const [saved, setSaved] = useState<SavedReport[] | null>(null)
+  const [later, setLater] = useState<string[]>([])
   const [name, setName] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [line, setLine] = useState(0)
@@ -43,6 +55,7 @@ export function MaterialsStep({ style, taste, userId }: { style: Painting[]; tas
       .then(({ data }) => {
         const list = ((data?.notes as any)?.materials as SavedReport[]) || []
         setSaved(list)
+        setLater(((data?.notes as any)?.materials_later as string[]) || [])
         if (list[0]) setOpenKey(norm(list[0].artist))
       })
   }, [userId])
@@ -62,6 +75,17 @@ export function MaterialsStep({ style, taste, userId }: { style: Painting[]; tas
   }, [style, taste])
 
   const done = new Set((saved || []).map((s) => norm(s.artist)))
+
+  async function setLaterList(next: string[]) {
+    setLater(next)
+    await saveNotes(userId, { materials_later: next })
+  }
+  function saveForLater(artist: string) {
+    artist = artist.replace(/\s+/g, ' ').trim()
+    if (artist.length < 2) return
+    if (!later.some((a) => norm(a) === norm(artist))) setLaterList([artist, ...later].slice(0, 50))
+    setName('')
+  }
 
   async function decode(artist: string) {
     artist = artist.replace(/\s+/g, ' ').trim()
@@ -85,6 +109,10 @@ export function MaterialsStep({ style, taste, userId }: { style: Painting[]; tas
       })
       const body = await r.json().catch(() => ({}))
       if (r.status === 401) throw new Error('Your sign-in expired. Refresh the page and try again.')
+      if (r.status === 429) {
+        if (!later.some((a) => norm(a) === norm(artist))) setLaterList([artist, ...later].slice(0, 50))
+        throw new Error((body.error || 'That’s today’s limit.') + ` ${artist} is saved below, so you can decode them then.`)
+      }
       if (!r.ok) throw new Error(body.error || 'The research didn’t finish. Try again in a minute.')
       const report = body as Report
       const entry: SavedReport = { artist: report.artist || artist, report, at: new Date().toISOString() }
@@ -92,7 +120,9 @@ export function MaterialsStep({ style, taste, userId }: { style: Painting[]; tas
       setSaved(next)
       setOpenKey(norm(entry.artist))
       setName('')
-      const e = await saveNotes(userId, { materials: next })
+      const nextLater = later.filter((a) => norm(a) !== norm(artist) && norm(a) !== norm(entry.artist))
+      if (nextLater.length !== later.length) setLater(nextLater)
+      const e = await saveNotes(userId, { materials: next, materials_later: nextLater })
       if (e) setErr('The report is here, but it didn’t save to your account. Check your connection.')
       topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     } catch (e: any) {
@@ -139,7 +169,38 @@ export function MaterialsStep({ style, taste, userId }: { style: Painting[]; tas
           <button className="btn primary" disabled={!!busy || name.trim().length < 2}>
             Decode
           </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={name.trim().length < 2}
+            onClick={() => saveForLater(name)}
+            title="Keep this name here to decode another time"
+          >
+            Save for later
+          </button>
         </div>
+        {later.length > 0 && (
+          <>
+            <p className="mat-sub">Saved for later:</p>
+            <div className="chips">
+              {later.map((a) => (
+                <span className="chip mat-later" key={a}>
+                  <button type="button" onClick={() => decode(a)} disabled={!!busy} title={`Decode ${a}`}>
+                    {a}
+                  </button>
+                  <button
+                    type="button"
+                    className="mat-x"
+                    aria-label={`Remove ${a}`}
+                    onClick={() => setLaterList(later.filter((x) => x !== a))}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          </>
+        )}
         {suggestions.length > 0 ? (
           <>
             <p className="mat-sub">From your boards:</p>
@@ -193,7 +254,7 @@ export function MaterialsStep({ style, taste, userId }: { style: Painting[]; tas
                   </button>
                   {isOpen && (
                     <>
-                      <ReportView r={s.report} name={s.artist} />
+                      <ReportView r={s.report} name={s.artist} isMentee={isMentee} />
                       <button type="button" className="btn ghost sm" onClick={() => remove(s.artist)}>
                         Remove this report
                       </button>
@@ -226,7 +287,7 @@ function Legend() {
   )
 }
 
-function ReportView({ r, name }: { r: Report; name: string }) {
+function ReportView({ r, name, isMentee }: { r: Report; name: string; isMentee: boolean }) {
   const sections = (r.sections || []).filter((s) => s.items?.length)
   return (
     <div className="mat-report">
@@ -258,7 +319,13 @@ function ReportView({ r, name }: { r: Report; name: string }) {
           })}
         </div>
       ))}
-      {sections.length > 0 && (
+      {sections.length > 0 && isMentee && !r.palette_confirmed && (
+        <p className="mat-note">
+          I couldn’t confirm {name}’s full palette. That’s common: most painters never publish one. This one is better
+          decoded from the paintings themselves.
+        </p>
+      )}
+      {sections.length > 0 && !isMentee && (
         <div className="mat-close">
           {!r.palette_confirmed && (
             <p>
