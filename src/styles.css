@@ -370,7 +370,7 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .mat-list { display: grid; gap: .7rem; }
 .mat-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .2rem 1.2rem; }
 .mat-card.open { padding-bottom: 1rem; }
-.mat-head { display: flex; width: 100%; justify-content: space-between; align-items: center; background: none; border: 0; padding: .8rem 0; cursor: pointer; text-align: left; }
+.mat-head { display: flex; width: 100%; justify-content: space-between; align-items: center; padding: .9rem 0 .4rem; }
 .mat-name { font-family: var(--display); font-weight: 700; font-size: 1.2rem; }
 .mat-when { color: var(--muted); font-size: .85rem; }
 .mat-note { color: var(--muted); font-style: italic; margin: 0 0 .6rem; }
@@ -389,3 +389,4 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .mat-later button { background: none; border: 0; padding: .3rem 0 .3rem .8rem; cursor: pointer; font: inherit; color: inherit; }
 .mat-later .mat-x { padding: .3rem .4rem; color: var(--muted); font-size: 1rem; line-height: 1; }
 .mat-later .mat-x:hover { color: var(--ink); }
+.chip.mat-new { border-style: dashed; }

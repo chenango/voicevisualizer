@@ -14,7 +14,6 @@ type Source = { title?: string; url?: string }
 type Item = { tag?: string; text?: string; sources?: Source[] }
 type Report = { artist?: string; note?: string; palette_confirmed?: boolean; sections?: { title: string; items?: Item[] }[] }
 type SavedReport = { artist: string; report: Report; at: string }
-// Painters saved to decode later live in profiles.notes.materials_later as string[]
 
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim()
 const safeUrl = (u?: string) => (/^https?:\/\//i.test(u || '') ? u! : null)
@@ -38,13 +37,12 @@ export function MaterialsStep({
   isMentee: boolean
 }) {
   const [saved, setSaved] = useState<SavedReport[] | null>(null)
-  const [later, setLater] = useState<string[]>([])
   const [name, setName] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [line, setLine] = useState(0)
   const [err, setErr] = useState('')
   const [openKey, setOpenKey] = useState<string | null>(null)
-  const topRef = useRef<HTMLDivElement>(null)
+  const reportRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     supabase
@@ -55,36 +53,25 @@ export function MaterialsStep({
       .then(({ data }) => {
         const list = ((data?.notes as any)?.materials as SavedReport[]) || []
         setSaved(list)
-        setLater(((data?.notes as any)?.materials_later as string[]) || [])
         if (list[0]) setOpenKey(norm(list[0].artist))
       })
   }, [userId])
 
-  // Painters named on their boards: Style Inspiration first, then the rest of their taste board
-  const suggestions = useMemo(() => {
-    const seen = new Map<string, { name: string; n: number }>()
-    for (const p of [...style, ...taste]) {
-      const a = (p.artist || '').trim()
-      if (!a) continue
-      const k = norm(a)
-      const cur = seen.get(k)
-      if (cur) cur.n++
-      else seen.set(k, { name: a, n: 1 })
-    }
-    return [...seen.values()].slice(0, 24)
-  }, [style, taste])
-
   const done = new Set((saved || []).map((s) => norm(s.artist)))
 
-  async function setLaterList(next: string[]) {
-    setLater(next)
-    await saveNotes(userId, { materials_later: next })
-  }
-  function saveForLater(artist: string) {
-    artist = artist.replace(/\s+/g, ' ').trim()
-    if (artist.length < 2) return
-    if (!later.some((a) => norm(a) === norm(artist))) setLaterList([artist, ...later].slice(0, 50))
-    setName('')
+  // Painters named on their boards that aren't decoded yet: Style Inspiration first, then the taste board
+  const suggestions = useMemo(() => {
+    const seen = new Map<string, string>()
+    for (const p of [...style, ...taste]) {
+      const a = (p.artist || '').trim()
+      if (a && !seen.has(norm(a))) seen.set(norm(a), a)
+    }
+    return [...seen.entries()].filter(([k]) => !done.has(k)).map(([, a]) => a).slice(0, 24)
+  }, [style, taste, saved])
+
+  const show = (k: string) => {
+    setOpenKey(k)
+    setTimeout(() => reportRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
   }
 
   async function decode(artist: string) {
@@ -92,8 +79,8 @@ export function MaterialsStep({
     if (artist.length < 2 || busy) return
     const existing = (saved || []).find((s) => norm(s.artist) === norm(artist))
     if (existing) {
-      setOpenKey(norm(existing.artist))
-      return
+      setName('')
+      return show(norm(existing.artist))
     }
     setErr('')
     setBusy(artist)
@@ -109,22 +96,15 @@ export function MaterialsStep({
       })
       const body = await r.json().catch(() => ({}))
       if (r.status === 401) throw new Error('Your sign-in expired. Refresh the page and try again.')
-      if (r.status === 429) {
-        if (!later.some((a) => norm(a) === norm(artist))) setLaterList([artist, ...later].slice(0, 50))
-        throw new Error((body.error || 'That’s today’s limit.') + ` ${artist} is saved below, so you can decode them then.`)
-      }
       if (!r.ok) throw new Error(body.error || 'The research didn’t finish. Try again in a minute.')
       const report = body as Report
       const entry: SavedReport = { artist: report.artist || artist, report, at: new Date().toISOString() }
       const next = [entry, ...(saved || []).filter((s) => norm(s.artist) !== norm(entry.artist))].slice(0, MAX_SAVED)
       setSaved(next)
-      setOpenKey(norm(entry.artist))
       setName('')
-      const nextLater = later.filter((a) => norm(a) !== norm(artist) && norm(a) !== norm(entry.artist))
-      if (nextLater.length !== later.length) setLater(nextLater)
-      const e = await saveNotes(userId, { materials: next, materials_later: nextLater })
+      show(norm(entry.artist))
+      const e = await saveNotes(userId, { materials: next })
       if (e) setErr('The report is here, but it didn’t save to your account. Check your connection.')
-      topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     } catch (e: any) {
       setErr(e?.message || 'Something went wrong. Try again.')
     } finally {
@@ -136,8 +116,11 @@ export function MaterialsStep({
   async function remove(artist: string) {
     const next = (saved || []).filter((s) => norm(s.artist) !== norm(artist))
     setSaved(next)
+    setOpenKey(next[0] ? norm(next[0].artist) : null)
     await saveNotes(userId, { materials: next })
   }
+
+  const current = (saved || []).find((s) => norm(s.artist) === openKey)
 
   return (
     <div className="materials">
@@ -169,60 +152,48 @@ export function MaterialsStep({
           <button className="btn primary" disabled={!!busy || name.trim().length < 2}>
             Decode
           </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={name.trim().length < 2}
-            onClick={() => saveForLater(name)}
-            title="Keep this name here to decode another time"
-          >
-            Save for later
-          </button>
         </div>
-        {later.length > 0 && (
+
+        {saved && saved.length > 0 && (
           <>
-            <p className="mat-sub">Saved for later:</p>
+            <p className="mat-sub">Saved. Tap a painter to see their report again:</p>
             <div className="chips">
-              {later.map((a) => (
-                <span className="chip mat-later" key={a}>
-                  <button type="button" onClick={() => decode(a)} disabled={!!busy} title={`Decode ${a}`}>
-                    {a}
-                  </button>
+              {saved.map((s) => {
+                const k = norm(s.artist)
+                return (
                   <button
                     type="button"
-                    className="mat-x"
-                    aria-label={`Remove ${a}`}
-                    onClick={() => setLaterList(later.filter((x) => x !== a))}
+                    key={k}
+                    className={`chip ${openKey === k ? 'on' : ''}`}
+                    onClick={() => show(k)}
+                    aria-pressed={openKey === k}
                   >
-                    ×
+                    {s.artist}
                   </button>
-                </span>
-              ))}
+                )
+              })}
             </div>
           </>
         )}
+
         {suggestions.length > 0 ? (
           <>
-            <p className="mat-sub">From your boards:</p>
+            <p className="mat-sub">From your boards, not decoded yet:</p>
             <div className="chips">
-              {suggestions.map((s) => (
-                <button
-                  type="button"
-                  key={s.name}
-                  className={`chip ${done.has(norm(s.name)) ? 'on' : ''}`}
-                  onClick={() => decode(s.name)}
-                  disabled={!!busy}
-                  title={done.has(norm(s.name)) ? 'Already decoded: tap to open' : `Decode ${s.name}`}
-                >
-                  {s.name}
+              {suggestions.map((a) => (
+                <button type="button" key={a} className="chip mat-new" onClick={() => decode(a)} disabled={!!busy}>
+                  {a}
                 </button>
               ))}
             </div>
           </>
         ) : (
-          <p className="mat-sub">
-            Tip: open any painting on your boards and add the artist’s name. Those painters show up here, ready to decode.
-          </p>
+          saved?.length === 0 && (
+            <p className="mat-sub">
+              Tip: open any painting on your boards and add the artist’s name. Those painters show up here, ready to
+              decode.
+            </p>
+          )
         )}
         <Legend />
         {err && <p className="mat-err">{err}</p>}
@@ -237,32 +208,19 @@ export function MaterialsStep({
         </div>
       )}
 
-      <div ref={topRef} />
+      <div ref={reportRef} />
       {saved === null ? (
         <p className="intro">Loading your reports…</p>
       ) : (
-        saved.length > 0 && (
-          <div className="mat-list">
-            {saved.map((s) => {
-              const k = norm(s.artist)
-              const isOpen = openKey === k
-              return (
-                <div className={`mat-card ${isOpen ? 'open' : ''}`} key={k}>
-                  <button type="button" className="mat-head" onClick={() => setOpenKey(isOpen ? null : k)}>
-                    <span className="mat-name">{s.artist}</span>
-                    <span className="mat-when">{isOpen ? 'Hide' : 'Show'}</span>
-                  </button>
-                  {isOpen && (
-                    <>
-                      <ReportView r={s.report} name={s.artist} isMentee={isMentee} />
-                      <button type="button" className="btn ghost sm" onClick={() => remove(s.artist)}>
-                        Remove this report
-                      </button>
-                    </>
-                  )}
-                </div>
-              )
-            })}
+        current && (
+          <div className="mat-card open">
+            <div className="mat-head">
+              <span className="mat-name">{current.artist}</span>
+              <button type="button" className="btn ghost sm" onClick={() => remove(current.artist)}>
+                Remove
+              </button>
+            </div>
+            <ReportView r={current.report} name={current.artist} isMentee={isMentee} />
           </div>
         )
       )}
