@@ -8,6 +8,26 @@ import { Thumb } from './App'
 // Saved in profiles.notes.guides as { topicKey: paintingId[] }.
 // ---------------------------------------------------------------------------
 
+function useTileSize() {
+  const [size, setSize] = useState<number>(() => {
+    const v = Number(localStorage.getItem('sb_guide_size'))
+    return v >= 70 && v <= 260 ? v : 130
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('sb_guide_size', String(size))
+    } catch {}
+  }, [size])
+  const control = (
+    <label className="size-control">
+      <span>Smaller</span>
+      <input type="range" min={70} max={260} step={10} value={size} onChange={(e) => setSize(Number(e.target.value))} />
+      <span>Bigger</span>
+    </label>
+  )
+  return [size, control] as const
+}
+
 type View = { kind: 'intro' } | { kind: 'overview' } | { kind: 'pick'; i: number; single: boolean }
 
 export function GuidesStep({
@@ -25,6 +45,7 @@ export function GuidesStep({
 }) {
   const [guides, setGuides] = useState<Guides | null>(null)
   const [view, setView] = useState<View>({ kind: 'intro' })
+  const [size, sizeControl] = useTileSize()
   const [status, setStatus] = useState('')
   const timer = useRef<number>()
 
@@ -118,8 +139,9 @@ export function GuidesStep({
         )}
         <h1>{t.label} guide paintings</h1>
         <p className="intro">{t.prompt}</p>
+        {sizeControl}
         <div className="well">
-          <div className="masonry">
+          <div className="masonry dense guide-grid" style={{ columnWidth: `${size}px` }}>
             {style.map((p) => {
               const on = ids.includes(p.id)
               return (
@@ -175,6 +197,7 @@ function GuidesOverview({
   edit: (i: number) => void
 }) {
   const [filter, setFilter] = useState<string>('all')
+  const [size, sizeControl] = useTileSize()
   const byId = new Map(style.map((p) => [p.id, p]))
   const tagsFor = (id: string) => GUIDE_TOPICS.filter((t) => picked(t.key).includes(id)).map((t) => t.label)
   const ids =
@@ -209,8 +232,10 @@ function GuidesOverview({
         </div>
       )}
       {items.length ? (
+        <>
+        {sizeControl}
         <div className="well">
-          <div className="masonry">
+          <div className="masonry dense guide-grid" style={{ columnWidth: `${size}px` }}>
             {items.map((p) => (
               <button key={p.id} className="tile" onClick={() => onOpen(p)}>
                 <Thumb p={p} urls={urls} />
@@ -219,6 +244,7 @@ function GuidesOverview({
             ))}
           </div>
         </div>
+        </>
       ) : (
         <p className="empty">
           No guide paintings here yet.{' '}
