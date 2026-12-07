@@ -14,8 +14,9 @@ const GHL = 'https://services.leadconnectorhq.com'
 const TOOLS = {
   brushprint: { tags: () => [process.env.GHL_TAG || 'brushprint-optin'], source: 'BrushPrint™' },
   sightwise: { tags: () => [process.env.GHL_TAG_SIGHTWISE || 'sightwise-optin', 'int-instruction'], source: 'SightWise™' },
+  truswatch: { tags: () => [process.env.GHL_TAG_TRUSWATCH || 'truswatch-optin', 'int-instruction'], source: 'TruSwatch™' },
 }
-const ALLOWED_ORIGINS = ['https://sightwisedrawing.vercel.app']
+const ALLOWED_ORIGINS = ['https://sightwisedrawing.vercel.app', 'https://trueswatch.vercel.app']
 
 export default async function handler(req, res) {
   const origin = req.headers.origin
