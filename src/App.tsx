@@ -51,6 +51,17 @@ type StepKey = (typeof STEPS)[number]['key']
 
 const LS = { step: 'sb_step' }
 
+// Remembered for this visit, so it survives the sign-in step
+function cameFromDecoder() {
+  try {
+    if (new URLSearchParams(location.search).get('step') === 'materials') sessionStorage.setItem('sb_via_decoder', '1')
+    return sessionStorage.getItem('sb_via_decoder') === '1'
+  } catch {
+    return false
+  }
+}
+cameFromDecoder()
+
 export default function App() {
   const shareMatch = location.pathname.match(/^\/s\/([0-9a-f-]{36})\/?$/i)
   if (!configured) return <div className="center-msg">The app isn’t connected to Supabase yet.</div>
@@ -134,16 +145,18 @@ function Main() {
 
   // Add the painter to GHL once per device, once we have their first name
   // (the server side is safe to repeat)
+  // Painters who arrive through a Materials Decoder link (?step=materials) also get the Decoder tags.
   useEffect(() => {
     if (!session || !user?.email || !firstName) return
-    const key = `sb_ghl_name_${user.id}`
+    const viaDecoder = cameFromDecoder()
+    const key = viaDecoder ? `sb_ghl_decoder_${user.id}` : `sb_ghl_name_${user.id}`
     try {
       if (localStorage.getItem(key)) return
     } catch {}
     fetch('/api/opt-in', {
       method: 'POST',
       headers: { authorization: `Bearer ${session.access_token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ firstName }),
+      body: JSON.stringify({ firstName, tool: viaDecoder ? 'decoder' : 'brushprint' }),
     })
       .then((r) => {
         if (r.ok) {
