@@ -9,10 +9,25 @@
 
 const GHL = 'https://services.leadconnectorhq.com'
 
+// Other tools of Chelsea's that share this login can use this endpoint too.
+// Each gets its own tag and Source. (Tag env vars are optional overrides.)
+const TOOLS = {
+  brushprint: { tag: () => process.env.GHL_TAG || 'brushprint-optin', source: 'BrushPrint™' },
+  sightwise: { tag: () => process.env.GHL_TAG_SIGHTWISE || 'sightwise-optin', source: 'SightWise™' },
+}
+const ALLOWED_ORIGINS = ['https://sightwisedrawing.vercel.app']
+
 export default async function handler(req, res) {
+  const origin = req.headers.origin
+  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin)
+    res.setHeader('Vary', 'Origin')
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type')
+  }
+  if (req.method === 'OPTIONS') return res.status(204).end()
   if (req.method !== 'POST') return res.status(405).end()
   const { GHL_PRIVATE_TOKEN, GHL_LOCATION_ID } = process.env
-  const tag = process.env.GHL_TAG || 'brushprint-optin'
   if (!GHL_PRIVATE_TOKEN || !GHL_LOCATION_ID) return res.status(200).json({ skipped: 'GHL not configured' })
 
   // Confirm who is signed in, using their Supabase session
@@ -35,6 +50,8 @@ export default async function handler(req, res) {
     }
   }
   const firstName = clean(user.user_metadata?.first_name) || clean(body?.firstName)
+  const tool = TOOLS[body?.tool] || TOOLS.brushprint
+  const tag = tool.tag()
 
   const headers = {
     authorization: `Bearer ${GHL_PRIVATE_TOKEN}`,
@@ -67,7 +84,7 @@ export default async function handler(req, res) {
   }
   const fill = {}
   if (firstName && !clean(current.firstName)) fill.firstName = firstName
-  if (!clean(current.source)) fill.source = 'BrushPrint™'
+  if (!clean(current.source)) fill.source = tool.source
   if (Object.keys(fill).length) {
     const n = await fetch(`${GHL}/contacts/${contactId}`, {
       method: 'PUT',
