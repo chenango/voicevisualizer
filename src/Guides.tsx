@@ -29,6 +29,10 @@ export function GuidesStep({
   const timer = useRef<number>()
 
   useEffect(() => {
+    window.scrollTo({ top: 0 })
+  }, [view])
+
+  useEffect(() => {
     supabase
       .from('profiles')
       .select('notes')
@@ -114,12 +118,6 @@ export function GuidesStep({
         )}
         <h1>{t.label} guide paintings</h1>
         <p className="intro">{t.prompt}</p>
-        <div className="guide-bar">
-          <span className={full ? 'guide-count full' : 'guide-count'}>
-            {ids.length} picked{t.optional ? '' : ' · pick at least 1'}, up to {GUIDE_MAX}
-          </span>
-          <span className="save-status">{status}</span>
-        </div>
         <div className="well">
           <div className="masonry">
             {style.map((p) => {
@@ -138,15 +136,23 @@ export function GuidesStep({
             })}
           </div>
         </div>
-        <div className="guide-nav">
-          {!view.single && view.i > 0 && (
-            <button className="btn" onClick={() => setView({ kind: 'pick', i: view.i - 1, single: false })}>
-              ← Back
+        <div className="guide-dock">
+          <div className="guide-dock-info">
+            <span className={full ? 'guide-count full' : 'guide-count'}>
+              {ids.length} picked{t.optional ? '' : ' · pick at least 1'}, up to {GUIDE_MAX}
+            </span>
+            <span className="save-status">{status}</span>
+          </div>
+          <div className="guide-nav">
+            {!view.single && view.i > 0 && (
+              <button className="btn" onClick={() => setView({ kind: 'pick', i: view.i - 1, single: false })}>
+                ← Back
+              </button>
+            )}
+            <button className="btn primary" onClick={go} disabled={!canGo}>
+              {view.single ? 'Done' : last ? 'Finish' : t.optional && !ids.length ? 'Skip' : `Next: ${GUIDE_TOPICS[view.i + 1].label} →`}
             </button>
-          )}
-          <button className="btn primary" onClick={go} disabled={!canGo}>
-            {view.single ? 'Done' : last ? 'Finish' : t.optional && !ids.length ? 'Skip' : `Next: ${GUIDE_TOPICS[view.i + 1].label} →`}
-          </button>
+          </div>
         </div>
       </section>
     )

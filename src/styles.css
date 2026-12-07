@@ -336,7 +336,9 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .guide-tile.dim img { opacity: .45; }
 .guide-check { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%; background: rgba(255,255,255,.92); border: 1px solid #999; display: grid; place-items: center; font-size: .9rem; font-weight: 700; color: #fff; }
 .guide-tile.on .guide-check { background: var(--ink); border-color: #fff; }
-.guide-nav { display: flex; gap: .6rem; justify-content: flex-end; margin-top: 1rem; }
+.guide-nav { display: flex; gap: .6rem; justify-content: flex-end; }
+.guide-dock { position: sticky; bottom: 0; z-index: 15; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem; margin-top: 1rem; padding: .7rem 1rem; background: rgba(255,255,255,.97); backdrop-filter: blur(8px); border-top: 1px solid var(--line); box-shadow: 0 -4px 16px rgba(0,0,0,.06); }
+.guide-dock-info { display: flex; align-items: center; gap: .8rem; }
 .chips { display: flex; flex-wrap: wrap; gap: .45rem; margin: 0 0 .8rem; }
 .chip { border: 1px solid var(--line-strong); background: #fff; color: var(--ink); border-radius: 999px; padding: .3rem .8rem; font-size: .88rem; cursor: pointer; }
 .chip.on { background: var(--ink); color: #fff; border-color: var(--ink); }
