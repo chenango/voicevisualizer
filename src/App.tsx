@@ -10,12 +10,14 @@ import { ArrangeGrid, RefGrid, type RefItem } from './Arrange'
 import { bookmarkletHref } from './bookmarklet'
 import { DuplicatesModal } from './Duplicates'
 import { GuidesStep, SharedGuides } from './Guides'
+import { MaterialsStep } from './Materials'
 import { useMentee, useProjects, Locked, LockIcon, ProjectsStep, projectBoard, type ProjectsApi } from './Mentee'
 
 const STEPS = [
   { key: 'taste', label: 'Taste Inspiration', short: 'Taste', mentee: false },
   { key: 'cut', label: 'Style Inspiration', short: 'Style', mentee: false },
   { key: 'arrange', label: 'Arrange', short: 'Arrange', mentee: false },
+  { key: 'materials', label: 'Materials Decoder', short: 'Materials', mentee: false },
   { key: 'portfolio', label: 'Your Work', short: 'Your Work', mentee: true },
   { key: 'gap', label: 'Gap Map', short: 'Gap Map', mentee: true },
   { key: 'guides', label: 'Guide Paintings', short: 'Guides', mentee: true },
@@ -65,7 +67,13 @@ function Main() {
   const [paintings, setPaintings] = useState<Painting[]>([])
   const [urls, setUrls] = useState<Record<string, string>>({})
   const [loaded, setLoaded] = useState(false)
-  const [step, setStep] = useState<StepKey>(() => (localStorage.getItem(LS.step) as StepKey) || 'taste')
+  // A link can open a step directly, e.g. ?step=materials (used by the Decoder's YouTube links)
+  const [step, setStep] = useState<StepKey>(() => {
+    const asked = new URLSearchParams(location.search).get('step')
+    if (asked && STEPS.some((s) => s.key === asked)) return asked as StepKey
+    const savedStep = localStorage.getItem(LS.step)
+    return STEPS.some((s) => s.key === savedStep) ? (savedStep as StepKey) : 'taste'
+  })
   const [busy, setBusy] = useState<{ done: number; total: number } | null>(null)
   const [toast, setToast] = useState('')
   const [open, setOpen] = useState<Painting | null>(null)
@@ -431,6 +439,8 @@ function Main() {
           <CutStep taste={taste} urls={urls} update={updatePainting} goTaste={() => setStep('taste')} />
         ) : step === 'arrange' ? (
           <ArrangeStep style={style} urls={urls} update={updatePainting} onOpen={setOpen} goCut={() => setStep('cut')} />
+        ) : step === 'materials' ? (
+          <MaterialsStep style={style} taste={taste} userId={user!.id} />
         ) : step === 'gap' ? (
           <GapMapStep portfolio={portfolio} style={style} urls={urls} userId={user!.id} onOpen={setOpen} />
         ) : step === 'guides' ? (
