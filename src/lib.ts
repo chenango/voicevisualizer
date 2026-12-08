@@ -374,7 +374,36 @@ export async function fetchPinterestBoard(link: string): Promise<BoardPin[]> {
   return j.pins
 }
 
-export const VSL_URL = 'https://youtu.be/jwwrb7TnZKA'
+// The Bootcamp VSL page. With ?cid=<GHL contact ID> it reports watch time to GHL.
+const VSL_PAGE = 'https://www.allaprimabootcamp.com/vsl-portfolio-plan'
+const CID_KEY = 'apb_cid'
+
+export function vslUrl(campaign: string) {
+  const p = new URLSearchParams({ utm_source: 'brushprint', utm_medium: 'app', utm_campaign: campaign })
+  try {
+    const cid = localStorage.getItem(CID_KEY)
+    if (cid) p.set('cid', cid)
+  } catch {}
+  return `${VSL_PAGE}?${p}`
+}
+
+export function saveCid(cid: unknown) {
+  if (typeof cid !== 'string' || !cid) return
+  try {
+    localStorage.setItem(CID_KEY, cid)
+  } catch {}
+}
+
+/** Looks up the painter's GHL contact ID once, for VSL watch tracking. */
+export async function loadCid(accessToken: string) {
+  try {
+    if (localStorage.getItem(CID_KEY)) return
+  } catch {}
+  try {
+    const r = await fetch('/api/vsl-link', { headers: { authorization: `Bearer ${accessToken}` } })
+    if (r.ok) saveCid((await r.json())?.cid)
+  } catch {}
+}
 
 export type Project = { id: string; user_id: string; name: string; created_at: string }
 export type Pick = { project_id: string; painting_id: string; status: 'keep' | 'skip'; created_at: string }

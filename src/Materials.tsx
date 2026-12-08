@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { supabase, saveNotes, type Painting } from './lib'
+import { supabase, saveNotes, vslUrl, type Painting } from './lib'
 
 // The Materials Decoder, folded into BrushPrint. Open to everyone (not a mentee tool).
 // The research runs in the Decoder's own project, which keeps the API key and
 // the instructions private. Painters get in with their BrushPrint sign-in.
 // Reports save in profiles.notes.materials as SavedReport[].
 const DECODER_API = 'https://materials-decoder.vercel.app/api/decode'
-const BOOTCAMP =
-  'https://www.allaprimabootcamp.com/collective?utm_source=brushprint&utm_medium=app&utm_campaign=materials_cta'
 const MAX_SAVED = 30
 
 type Source = { title?: string; url?: string }
@@ -294,7 +292,12 @@ function ReportView({ r, name, isMentee }: { r: Report; name: string; isMentee: 
           <p>
             {r.palette_confirmed ? 'Getting the right materials is step one. ' : ''}Want help building a whole series of
             exhibition-quality portraits? We do this (and a whole lot more) inside the Alla Prima Bootcamp:{' '}
-            <a href={BOOTCAMP} target="_blank" rel="noopener">
+            <a
+              href={vslUrl('materials_cta')}
+              onClick={(e) => (e.currentTarget.href = vslUrl('materials_cta'))}
+              target="_blank"
+              rel="noopener"
+            >
               check this out to learn more.
             </a>
           </p>

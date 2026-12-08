@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { supabase, VSL_URL, type Painting, type Project, type Pick } from './lib'
+import { supabase, vslUrl, type Painting, type Project, type Pick } from './lib'
 import { Masonry, Thumb } from './App'
 
 // ---------------------------------------------------------------------------
@@ -59,7 +59,13 @@ export function Locked({
       <h1>{title}</h1>
       <p className="intro">{what}</p>
       <p className="intro">This tool is for mentees in the Alla Prima Bootcamp.</p>
-      <a className="btn primary" href={VSL_URL} target="_blank" rel="noreferrer">
+      <a
+        className="btn primary"
+        href={vslUrl('locked_tool')}
+        onClick={(e) => (e.currentTarget.href = vslUrl('locked_tool'))}
+        target="_blank"
+        rel="noreferrer"
+      >
         Click here to learn how it works
       </a>
       <form className="unlock" onSubmit={redeem}>

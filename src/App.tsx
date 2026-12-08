@@ -5,6 +5,8 @@ import {
   isInstagram, looksLikeUrl, hostOf, BUCKET, isPinterestBoard, fetchPinterestBoard, parsePinsPayload, 
   type AddResult, type HashIndex,
   type Board, type Painting, type BoardPin,
+  loadCid,
+  saveCid,
 } from './lib'
 import { ArrangeGrid, RefGrid, StyleBoardView, type RefItem } from './Arrange'
 import { bookmarkletHref } from './bookmarklet'
@@ -158,15 +160,22 @@ function Main() {
       headers: { authorization: `Bearer ${session.access_token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ firstName, tool: viaDecoder ? 'decoder' : 'brushprint' }),
     })
-      .then((r) => {
+      .then(async (r) => {
         if (r.ok) {
           try {
             localStorage.setItem(key, '1')
           } catch {}
+          saveCid((await r.json().catch(() => ({})))?.contactId)
         }
       })
       .catch(() => {})
   }, [session, user?.id, user?.email, firstName])
+
+  // Painters who opted in on an earlier visit: look up their GHL contact ID,
+  // so links to the VSL page carry ?cid= for watch tracking
+  useEffect(() => {
+    if (session?.access_token) loadCid(session.access_token)
+  }, [session?.access_token])
 
   // ---- signed urls for thumbs + full images
   useEffect(() => {

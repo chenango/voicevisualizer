@@ -106,5 +106,6 @@ export default async function handler(req, res) {
     console.error('GHL tag failed', t.status, await t.text())
     return res.status(502).json({ error: 'GHL tag failed' })
   }
-  return res.status(200).json({ ok: true })
+  // The apps use the contact ID to link to the VSL with watch tracking
+  return res.status(200).json({ ok: true, contactId })
 }
