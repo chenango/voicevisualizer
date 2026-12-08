@@ -37,6 +37,6 @@ export default async function handler(req, res) {
     return res.status(200).json({ cid: null })
   }
   const body = await r.json().catch(() => ({}))
-  res.setHeader('Cache-Control', 'private, max-age=3600')
+  res.setHeader('Cache-Control', 'no-store')
   return res.status(200).json({ cid: body?.contact?.id || null })
 }
