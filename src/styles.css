@@ -70,7 +70,7 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 .intro { color: var(--muted); max-width: 660px; margin: 0 0 1.4rem; }
 .count { font-size: .85rem; color: var(--muted); margin: 1.4rem 0 .6rem; font-weight: 500; }
 .empty { color: var(--muted); padding: 2rem 0; }
-.next-row { display: flex; justify-content: flex-end; margin-top: 2.5rem; }
+.next-row { position: sticky; bottom: 0; z-index: 15; display: flex; justify-content: flex-end; margin-top: 2.5rem; padding: .7rem 1rem; background: rgba(255,255,255,.97); backdrop-filter: blur(8px); border-top: 1px solid var(--line); box-shadow: 0 -4px 16px rgba(0,0,0,.06); }
 @media (max-width: 700px) { h1 { font-size: 1.65rem; } }
 
 /* ---------- the painting well ---------- */
@@ -217,8 +217,8 @@ h2 { font-family: var(--display); font-weight: 600; font-size: 1.35rem; letter-s
 @media (max-width: 760px) { .signin-card { padding: 1.5rem; } }
 
 /* ---------- status ---------- */
-.progress, .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 1.4rem; z-index: 60; background: var(--ink); color: #fff; padding: .65rem 1.2rem; border-radius: 8px; font-size: .9rem; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
-.toast { bottom: 4.5rem; }
+.progress, .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 5.2rem; z-index: 60; background: var(--ink); color: #fff; padding: .65rem 1.2rem; border-radius: 8px; font-size: .9rem; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
+.toast { bottom: 8.2rem; }
 
 /* ---------- style analysis prompts, gap map, cta ---------- */
 .well.scroll.short { max-height: 44vh; }
