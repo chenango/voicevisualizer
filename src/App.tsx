@@ -184,6 +184,24 @@ function Main() {
     signUrls(paths).then((m) => setUrls((u) => ({ ...u, ...m })))
   }, [paintings]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Image links expire after 6 hours. Refresh them every hour and whenever the tab comes back,
+  // so a tab left open (or a laptop that slept) doesn't end up with broken images.
+  const latestPaintings = useRef(paintings)
+  latestPaintings.current = paintings
+  useEffect(() => {
+    const refresh = () => {
+      const paths = latestPaintings.current.flatMap((p) => [p.thumb_path, p.path])
+      if (paths.length) signUrls(paths).then((m) => setUrls((u) => ({ ...u, ...m })))
+    }
+    const onVisible = () => document.visibilityState === 'visible' && refresh()
+    const t = window.setInterval(refresh, 60 * 60 * 1000)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [])
+
   useEffect(() => {
     localStorage.setItem(LS.step, step)
     window.scrollTo({ top: 0 })
@@ -363,6 +381,15 @@ function Main() {
     if (error) setToast('That change didn’t save. Check your connection.')
   }, [])
 
+  // Save a new Arrange order in ONE request (not one request per painting)
+  const setStyleOrders = useCallback(async (updates: { id: string; order: number }[]) => {
+    if (!updates.length) return
+    const byId = new Map(updates.map((u) => [u.id, u.order]))
+    setPaintings((ps) => ps.map((p) => (byId.has(p.id) ? { ...p, style_order: byId.get(p.id)! } : p)))
+    const { error } = await supabase.rpc('set_style_orders', { updates })
+    if (error) setToast('That change didn’t save. Check your connection.')
+  }, [])
+
   const deletePainting = useCallback(async (p: Painting) => {
     setPaintings((ps) => ps.filter((x) => x.id !== p.id))
     await supabase.storage.from(BUCKET).remove([p.path, p.thumb_path])
@@ -460,7 +487,7 @@ function Main() {
         ) : step === 'cut' ? (
           <CutStep taste={taste} urls={urls} update={updatePainting} goTaste={() => setStep('taste')} />
         ) : step === 'arrange' ? (
-          <ArrangeStep style={style} urls={urls} update={updatePainting} onOpen={setOpen} goCut={() => setStep('cut')} />
+          <ArrangeStep style={style} urls={urls} update={updatePainting} setOrders={setStyleOrders} onOpen={setOpen} goCut={() => setStep('cut')} />
         ) : step === 'materials' ? (
           <MaterialsStep style={style} taste={taste} userId={user!.id} isMentee={isMentee === true} />
         ) : step === 'gap' ? (
@@ -974,12 +1001,14 @@ function ArrangeStep({
   style,
   urls,
   update,
+  setOrders,
   onOpen,
   goCut,
 }: {
   style: Painting[]
   urls: Record<string, string>
   update: (id: string, patch: Partial<Painting>) => void
+  setOrders: (updates: { id: string; order: number }[]) => void
   onOpen: (p: Painting) => void
   goCut: () => void
 }) {
@@ -993,18 +1022,20 @@ function ArrangeStep({
         </button>
       </section>
     )
-  return <ArrangeBody style={style} urls={urls} update={update} onOpen={onOpen} />
+  return <ArrangeBody style={style} urls={urls} update={update} setOrders={setOrders} onOpen={onOpen} />
 }
 
 function ArrangeBody({
   style,
   urls,
   update,
+  setOrders,
   onOpen,
 }: {
   style: Painting[]
   urls: Record<string, string>
   update: (id: string, patch: Partial<Painting>) => void
+  setOrders: (updates: { id: string; order: number }[]) => void
   onOpen: (p: Painting) => void
 }) {
   const [mode, setMode] = useState<'edit' | 'view'>(() => {
@@ -1058,7 +1089,7 @@ function ArrangeBody({
       <ArrangeGrid
         items={style}
         urls={urls}
-        onSetOrders={(updates) => updates.forEach((u) => update(u.id, { style_order: u.order }))}
+        onSetOrders={setOrders}
         onRemove={(p) => update(p.id, { style_status: 'skip' })}
         onOpen={onOpen}
       />

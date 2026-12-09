@@ -177,3 +177,16 @@ grant select, insert, update, delete on public.project_picks to authenticated;
 
 -- 7. Duplicate detection: a visual fingerprint for each painting
 alter table public.paintings add column if not exists phash text;
+
+-- Save a whole Arrange order in one request (Dec 2026). Runs as the signed-in painter,
+-- so row-level security still limits it to their own paintings.
+create or replace function public.set_style_orders(updates jsonb)
+returns void language sql security invoker set search_path = public as $$
+  update public.paintings p
+     set style_order = (u->>'order')::double precision
+    from jsonb_array_elements(updates) u
+   where p.id = (u->>'id')::uuid
+     and p.user_id = auth.uid();
+$$;
+revoke all on function public.set_style_orders(jsonb) from public, anon;
+grant execute on function public.set_style_orders(jsonb) to authenticated;

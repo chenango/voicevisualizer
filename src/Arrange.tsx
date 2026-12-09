@@ -71,10 +71,15 @@ export function ArrangeGrid({
     if (!over || active.id === over.id) return
     const from = order.findIndex((p) => p.id === active.id)
     const to = order.findIndex((p) => p.id === over.id)
-    const base = normalized(arrayMove(order, from, to))
-    if (base.updates.length) return commit(base.list, base.updates)
+    // Check the order BEFORE the move. Checking after the move always looked broken
+    // (the dragged painting still carries its old number), so every drag re-saved the whole board.
+    const start = normalized(order)
+    if (start.updates.length) {
+      const fixed = arrayMove(start.list, from, to).map((p, i) => ({ ...p, style_order: i + 1 }))
+      return commit(fixed, fixed.map((p) => ({ id: p.id, order: p.style_order as number })))
+    }
     // only the dragged painting changes: put it halfway between its new neighbors
-    const list = [...base.list]
+    const list = arrayMove(start.list, from, to)
     const prev = list[to - 1]?.style_order
     const next = list[to + 1]?.style_order
     const o = prev == null ? (next as number) - 1 : next == null ? prev + 1 : (prev + next) / 2
