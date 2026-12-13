@@ -184,7 +184,7 @@ function Main() {
     signUrls(paths).then((m) => setUrls((u) => ({ ...u, ...m })))
   }, [paintings]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Image links expire after 6 hours. Refresh them every hour and whenever the tab comes back,
+  // Image links last 7 days (reused for 6). Check them every hour and whenever the tab comes back,
   // so a tab left open (or a laptop that slept) doesn't end up with broken images.
   const latestPaintings = useRef(paintings)
   latestPaintings.current = paintings

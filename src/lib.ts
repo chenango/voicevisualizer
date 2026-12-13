@@ -262,9 +262,9 @@ export async function addPainting(
   const id = crypto.randomUUID()
   const path = `${userId}/${id}.jpg`
   const thumb_path = `${userId}/${id}_t.jpg`
-  const up1 = await supabase.storage.from(BUCKET).upload(path, full.blob, { contentType: 'image/jpeg' })
+  const up1 = await supabase.storage.from(BUCKET).upload(path, full.blob, { contentType: 'image/jpeg', cacheControl: IMAGE_CACHE })
   if (up1.error) throw up1.error
-  const up2 = await supabase.storage.from(BUCKET).upload(thumb_path, thumb.blob, { contentType: 'image/jpeg' })
+  const up2 = await supabase.storage.from(BUCKET).upload(thumb_path, thumb.blob, { contentType: 'image/jpeg', cacheControl: IMAGE_CACHE })
   if (up2.error) throw up2.error
 
   if (replaceId) {
@@ -331,19 +331,55 @@ export function hostOf(link: string | null) {
   }
 }
 
-// Signed URL cache
+// Saved images never change (a replaced painting gets a new file), so browsers may keep them for a year.
+const IMAGE_CACHE = '31536000'
+
+// Signed URL cache. Links are signed for 7 days and reused for 6, and kept in localStorage,
+// so a returning painter gets the same links and their browser serves the images it already has
+// instead of downloading every painting again (each download counts against Supabase egress).
+const SIGN_SECONDS = 60 * 60 * 24 * 7
+const REUSE_MS = 1000 * 60 * 60 * 24 * 6
+const URL_KEY = 'bp-signed-urls'
 const urlCache = new Map<string, { url: string; exp: number }>()
+let urlCacheLoaded = false
+function loadUrlCache() {
+  if (urlCacheLoaded) return
+  urlCacheLoaded = true
+  try {
+    const saved = JSON.parse(localStorage.getItem(URL_KEY) || '{}') as Record<string, { url: string; exp: number }>
+    const now = Date.now()
+    Object.entries(saved).forEach(([k, v]) => {
+      if (v && typeof v.url === 'string' && v.exp > now) urlCache.set(k, v)
+    })
+  } catch {
+    /* storage unavailable: links just last for this visit */
+  }
+}
+function saveUrlCache() {
+  try {
+    const now = Date.now()
+    const out: Record<string, { url: string; exp: number }> = {}
+    urlCache.forEach((v, k) => {
+      if (v.exp > now) out[k] = v
+    })
+    localStorage.setItem(URL_KEY, JSON.stringify(out))
+  } catch {
+    /* storage full or blocked: fine, links are still cached in memory */
+  }
+}
 export async function signUrls(paths: string[]): Promise<Record<string, string>> {
+  loadUrlCache()
   const now = Date.now()
-  const need = paths.filter((p) => !urlCache.has(p) || urlCache.get(p)!.exp < now)
+  const need = [...new Set(paths.filter((p) => !urlCache.has(p) || urlCache.get(p)!.exp < now))]
   if (need.length) {
     for (let i = 0; i < need.length; i += 100) {
       const chunk = need.slice(i, i + 100)
-      const { data } = await supabase.storage.from(BUCKET).createSignedUrls(chunk, 60 * 60 * 6)
+      const { data } = await supabase.storage.from(BUCKET).createSignedUrls(chunk, SIGN_SECONDS)
       data?.forEach((d) => {
-        if (d.signedUrl && d.path) urlCache.set(d.path, { url: d.signedUrl, exp: now + 1000 * 60 * 60 * 5 })
+        if (d.signedUrl && d.path) urlCache.set(d.path, { url: d.signedUrl, exp: now + REUSE_MS })
       })
     }
+    saveUrlCache()
   }
   const out: Record<string, string> = {}
   paths.forEach((p) => {
