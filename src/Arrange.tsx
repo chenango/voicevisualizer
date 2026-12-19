@@ -28,12 +28,14 @@ export function ArrangeGrid({
   onSetOrders,
   onRemove,
   onOpen,
+  removeTitle = 'Take off style board',
 }: {
   items: Painting[]
   urls: Record<string, string>
   onSetOrders: (updates: OrderUpdate[]) => void
   onRemove: (p: Painting) => void
   onOpen: (p: Painting) => void
+  removeTitle?: string
 }) {
   const [order, setOrder] = useState(items)
   const [active, setActive] = useState<Painting | null>(null)
@@ -158,6 +160,7 @@ export function ArrangeGrid({
                 onToggle={toggle}
                 onRemove={onRemove}
                 onOpen={onOpen}
+                removeTitle={removeTitle}
               />
             ))}
           </div>
@@ -205,6 +208,7 @@ function SortableTile({
   onToggle,
   onRemove,
   onOpen,
+  removeTitle,
 }: {
   p: Painting
   i: number
@@ -213,6 +217,7 @@ function SortableTile({
   onToggle: (id: string, shift: boolean) => void
   onRemove: (p: Painting) => void
   onOpen: (p: Painting) => void
+  removeTitle: string
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: p.id })
   return (
@@ -231,7 +236,7 @@ function SortableTile({
       </div>
       <button
         className="arr-x"
-        title="Take off style board"
+        title={removeTitle}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation()

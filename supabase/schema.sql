@@ -190,3 +190,6 @@ returns void language sql security invoker set search_path = public as $$
 $$;
 revoke all on function public.set_style_orders(jsonb) from public, anon;
 grant execute on function public.set_style_orders(jsonb) to authenticated;
+
+-- 8. Project boards keep their own order (Dec 2026)
+alter table public.project_picks add column if not exists position double precision;

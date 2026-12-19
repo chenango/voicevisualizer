@@ -442,7 +442,7 @@ export async function loadCid(accessToken: string) {
 }
 
 export type Project = { id: string; user_id: string; name: string; created_at: string }
-export type Pick = { project_id: string; painting_id: string; status: 'keep' | 'skip'; created_at: string }
+export type Pick = { project_id: string; painting_id: string; status: 'keep' | 'skip'; created_at: string; position?: number | null }
 
 export function parsePinsPayload(data: any): { board: string; pins: BoardPin[] } | null {
   if (!data || data.type !== 'bp-pins' || !Array.isArray(data.pins)) return null

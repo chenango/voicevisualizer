@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase, vslUrl, type Painting, type Project, type Pick } from './lib'
-import { Masonry, Thumb } from './App'
+import { Thumb } from './App'
+import { ArrangeGrid, StyleBoardView } from './Arrange'
 
 // ---------------------------------------------------------------------------
 // Mentee access
@@ -130,15 +131,32 @@ export function useProjects(enabled: boolean) {
     if (status) await supabase.from('project_picks').upsert({ project_id, painting_id, status })
     else await supabase.from('project_picks').delete().eq('project_id', project_id).eq('painting_id', painting_id)
   }
-  return { projects, picks, loaded, create, rename, remove, pick }
+  // Save a project board's own order in ONE request. Only kept paintings are arranged.
+  const setOrders = async (project_id: string, updates: { id: string; order: number }[]): Promise<boolean> => {
+    if (!updates.length) return true
+    const byId = new Map(updates.map((u) => [u.id, u.order]))
+    setPicks((ks) =>
+      ks.map((k) => (k.project_id === project_id && byId.has(k.painting_id) ? { ...k, position: byId.get(k.painting_id)! } : k)),
+    )
+    const { error } = await supabase
+      .from('project_picks')
+      .upsert(updates.map((u) => ({ project_id, painting_id: u.id, status: 'keep', position: u.order })))
+    return !error
+  }
+  return { projects, picks, loaded, create, rename, remove, pick, setOrders }
 }
 
 export type ProjectsApi = ReturnType<typeof useProjects>
 
-// paintings on a project board, in Style Inspiration order
+// paintings on a project board, in the order the painter arranged it.
+// Paintings not arranged yet (new picks, or boards never rearranged) follow, in Style Inspiration order.
 export function projectBoard(style: Painting[], picks: Pick[], projectId: string) {
-  const kept = new Set(picks.filter((k) => k.project_id === projectId && k.status === 'keep').map((k) => k.painting_id))
-  return style.filter((p) => kept.has(p.id))
+  const pos = new Map<string, number | null>()
+  for (const k of picks) if (k.project_id === projectId && k.status === 'keep') pos.set(k.painting_id, k.position ?? null)
+  const kept = style.filter((p) => pos.has(p.id))
+  const placed = kept.filter((p) => pos.get(p.id) != null).sort((a, b) => (pos.get(a.id) as number) - (pos.get(b.id) as number))
+  const rest = kept.filter((p) => pos.get(p.id) == null)
+  return [...placed, ...rest]
 }
 
 // ---------------------------------------------------------------------------
@@ -273,7 +291,7 @@ export function ProjectsStep({
           <DeleteProject onDelete={() => { api.remove(project.id); setView({ kind: 'list' }) }} />
         </div>
         {board.length ? (
-          <Masonry items={board} urls={urls} onOpen={onOpen} />
+          <ProjectArrange project={project} board={board} urls={urls} api={api} onOpen={onOpen} />
         ) : (
           <p className="empty">Nothing on this board yet.</p>
         )}
@@ -314,6 +332,78 @@ export function ProjectsStep({
         </div>
       )}
     </section>
+  )
+}
+
+function ProjectArrange({
+  project,
+  board,
+  urls,
+  api,
+  onOpen,
+}: {
+  project: Project
+  board: Painting[]
+  urls: Record<string, string>
+  api: ProjectsApi
+  onOpen: (p: Painting) => void
+}) {
+  const [mode, setMode] = useState<'edit' | 'view'>(() => {
+    try {
+      return localStorage.getItem('sb_project_mode') === 'edit' ? 'edit' : 'view'
+    } catch {
+      return 'view'
+    }
+  })
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    try {
+      localStorage.setItem('sb_project_mode', mode)
+    } catch {}
+  }, [mode])
+  // ArrangeGrid orders by style_order, so hand it this board's own positions in that slot
+  const items = useMemo(() => {
+    const pos = new Map(api.picks.filter((k) => k.project_id === project.id).map((k) => [k.painting_id, k.position ?? null]))
+    return board.map((p) => ({ ...p, style_order: pos.get(p.id) ?? null }))
+  }, [board, api.picks, project.id])
+  return (
+    <>
+      <div className="arrange-head">
+        <div className="mode-toggle" role="tablist" aria-label="Arrange or view">
+          <button role="tab" aria-selected={mode === 'edit'} className={mode === 'edit' ? 'on' : ''} onClick={() => setMode('edit')}>
+            Rearrange
+          </button>
+          <button role="tab" aria-selected={mode === 'view'} className={mode === 'view' ? 'on' : ''} onClick={() => setMode('view')}>
+            View board
+          </button>
+        </div>
+      </div>
+      {err && <p className="err">{err}</p>}
+      {mode === 'view' ? (
+        <StyleBoardView items={board} urls={urls} onOpen={onOpen} />
+      ) : (
+        <>
+          <p className="intro tip">
+            Drag paintings to arrange this board. This order is for this project only; your Style Inspiration stays as it is.
+            Click paintings to select several at once (hold Shift to select a whole run), then move them to the top, middle or
+            bottom. Double-click to see one up close.
+          </p>
+          <div className="well">
+            <ArrangeGrid
+              items={items}
+              urls={urls}
+              removeTitle="Take off this project board"
+              onSetOrders={async (updates) => {
+                const ok = await api.setOrders(project.id, updates)
+                setErr(ok ? '' : 'That change didn’t save. Check your connection.')
+              }}
+              onRemove={(p) => api.pick(project.id, p.id, 'skip')}
+              onOpen={onOpen}
+            />
+          </div>
+        </>
+      )}
+    </>
   )
 }
 
